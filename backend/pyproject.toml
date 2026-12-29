@@ -43,6 +43,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
   "integration: tests that require MinIO and Hive Metastore",
+  "e2e: tests that bring up the full docker-compose stack",
 ]
 
 [tool.ruff]

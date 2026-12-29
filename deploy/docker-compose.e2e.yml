@@ -1,0 +1,28 @@
+# Host ports for the e2e stack so it can run beside a local dev stand.
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:15432:5432"
+
+  minio:
+    ports: !override
+      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19001:9001"
+
+  hive-metastore:
+    ports: !override
+      - "127.0.0.1:19083:9083"
+
+  keycloak:
+    ports: !override
+      - "127.0.0.1:18081:8080"
+    environment:
+      KC_HOSTNAME_PORT: "18081"
+
+  app:
+    ports: !override
+      - "127.0.0.1:18080:8080"
+    environment:
+      SEED_DEMO: "false"
+      KEYCLOAK_PUBLIC_URL: http://localhost:18081
+      KEYCLOAK_ISSUER: http://localhost:18081/realms/dictionaries

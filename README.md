@@ -76,12 +76,15 @@ uv sync --group dev --group test
 uv run uvicorn dict_service.main:create_app --factory --reload --port 8080
 uv run pytest tests/unit
 RUN_INTEGRATION=1 uv run pytest tests/integration
+RUN_E2E=1 uv run pytest tests/e2e
 uv run ruff check src tests
 uv run mypy
 ```
 
 Интеграционные тесты требуют поднятых MinIO и Hive Metastore.
 
+Сквозной тест сам поднимает отдельный compose-стек `dict-e2e` (Postgres, MinIO, Hive Metastore, Keycloak и приложение из Dockerfile), ждёт `/api/v1/ready` и удаляет стек после прогона. Порты: API `18080`, Keycloak `18081`, MinIO `19000`, Hive `19083`. Нужны Docker и Docker Compose. Токены берутся у Keycloak: password grant только у тестового клиента `dict-e2e`, плюс client credentials клиента `dict-etl`.
+
 ## Ограничения MVP
 
-Нет workflow согласования. Управление ролями выполняется в Keycloak. Число записей берётся из summary снимка, равенство строкового фильтра спускается в Iceberg scan. Поиск, сортировка и постраничный вывод по-прежнему выполняются после чтения подходящих строк.
+Нет workflow согласования. Управление ролями выполняется в Keycloak. Число записей берётся из summary снимка. Строковый фильтр сравнивается без учёта регистра после чтения снимка. Поиск, сортировка и постраничный вывод выполняются после чтения строк.

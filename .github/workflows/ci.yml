@@ -49,6 +49,23 @@ jobs:
       - run: uv sync --frozen --group dev --group test
       - run: RUN_INTEGRATION=1 HIVE_URI=thrift://localhost:9083 S3_ENDPOINT=http://localhost:9000 uv run pytest tests/integration -q
 
+  e2e:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen --group dev --group test
+      - run: RUN_E2E=1 AWS_EC2_METADATA_DISABLED=true AWS_REGION=us-east-1 uv run pytest tests/e2e -q
+      - if: failure()
+        working-directory: deploy
+        run: docker compose -p dict-e2e -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

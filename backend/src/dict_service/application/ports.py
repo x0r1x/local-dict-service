@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -12,6 +13,8 @@ from dict_service.domain.models import (
 
 
 class DictionaryRepository(Protocol):
+    def exclusive_write(self, name: str, expected_snapshot_id: int | None) -> AbstractContextManager[None]: ...
+
     def list_dictionaries(self) -> list[Dictionary]: ...
 
     def get_dictionary(self, name: str) -> Dictionary: ...

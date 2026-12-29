@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
 from dict_service.application.querying import apply_query
-from dict_service.domain.errors import ConflictError, NotFoundError
+from dict_service.domain.errors import ConflictError, NotFoundError, PreconditionError
 from dict_service.domain.models import Dictionary, FieldSchema, RecordPage, SnapshotDiff, SnapshotInfo
 from dict_service.domain.validation import record_key
 
@@ -19,6 +21,14 @@ class InMemoryDictionaryStore:
         self.snapshots: dict[str, list[SnapshotInfo]] = {}
         self.history_rows: dict[str, dict[int, list[dict[str, Any]]]] = {}
         self._next_snapshot = 1
+
+    @contextmanager
+    def exclusive_write(self, name: str, expected_snapshot_id: int | None) -> Iterator[None]:
+        if expected_snapshot_id is not None:
+            current = self.get_dictionary(name).current_snapshot_id
+            if current != expected_snapshot_id:
+                raise PreconditionError()
+        yield
 
     def list_dictionaries(self) -> list[Dictionary]:
         result = []

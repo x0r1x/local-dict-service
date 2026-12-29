@@ -111,7 +111,10 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
+        import logging
+
         request_id = str(uuid.uuid4())
+        logging.getLogger(__name__).exception("Unhandled error %s", request_id)
         return problem_response(
             500,
             detail="Internal server error",

@@ -89,9 +89,10 @@ class DictionaryService:
         self._refresh(created.name, invalidate=True)
         return created
 
-    def delete_dictionary(self, principal: Principal, name: str) -> None:
+    def delete_dictionary(self, principal: Principal, name: str, expected_snapshot_id: int | None = None) -> None:
         self._ensure(principal, Permission.DICT_DELETE)
-        self._repository.delete_dictionary(name)
+        with self._repository.exclusive_write(name, expected_snapshot_id):
+            self._repository.delete_dictionary(name)
         self._refresh(name, invalidate=True)
 
     def update_schema(
@@ -103,19 +104,21 @@ class DictionaryService:
         title: str | None,
         description: str | None,
         comment: str,
+        expected_snapshot_id: int | None = None,
     ) -> Dictionary:
         self._ensure(principal, Permission.DICT_SCHEMA)
-        current = self._repository.get_dictionary(name)
-        normalized = validate_schema(fields)
-        validate_schema_evolution(current.fields, normalized)
-        updated = self._repository.update_schema(
-            name,
-            normalized,
-            title=title,
-            description=description,
-            author=principal.username,
-            comment=comment or "schema evolution",
-        )
+        with self._repository.exclusive_write(name, expected_snapshot_id):
+            current = self._repository.get_dictionary(name)
+            normalized = validate_schema(fields)
+            validate_schema_evolution(current.fields, normalized)
+            updated = self._repository.update_schema(
+                name,
+                normalized,
+                title=title,
+                description=description,
+                author=principal.username,
+                comment=comment or "schema evolution",
+            )
         self._refresh(name, invalidate=True)
         return updated
 
@@ -157,9 +160,22 @@ class DictionaryService:
         )
 
     def bulk_upsert(
-        self, principal: Principal, name: str, rows: list[dict[str, Any]], comment: str
+        self,
+        principal: Principal,
+        name: str,
+        rows: list[dict[str, Any]],
+        comment: str,
+        expected_snapshot_id: int | None = None,
     ) -> int:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
+        with self._repository.exclusive_write(name, expected_snapshot_id):
+            count = self._bulk_upsert_locked(principal, name, rows, comment)
+        self._refresh(name)
+        return count
+
+    def _bulk_upsert_locked(
+        self, principal: Principal, name: str, rows: list[dict[str, Any]], comment: str
+    ) -> int:
         dictionary = self._repository.get_dictionary(name)
         existing = self._repository.get_all_records(name)
         prepared: list[dict[str, Any]] = []
@@ -178,20 +194,25 @@ class DictionaryService:
         self._repository.replace_records(
             name, working, author=principal.username, comment=comment or "bulk upsert"
         )
-        self._refresh(name)
         return len(prepared)
 
     def insert_record(
-        self, principal: Principal, name: str, payload: dict[str, Any], comment: str
+        self,
+        principal: Principal,
+        name: str,
+        payload: dict[str, Any],
+        comment: str,
+        expected_snapshot_id: int | None = None,
     ) -> dict[str, Any]:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
-        dictionary = self._repository.get_dictionary(name)
-        record = validate_record(dictionary, payload)
-        existing = self._repository.get_all_records(name)
-        assert_unique(dictionary, existing, record)
-        saved = self._repository.insert_record(
-            name, record, author=principal.username, comment=comment or "insert record"
-        )
+        with self._repository.exclusive_write(name, expected_snapshot_id):
+            dictionary = self._repository.get_dictionary(name)
+            record = validate_record(dictionary, payload)
+            existing = self._repository.get_all_records(name)
+            assert_unique(dictionary, existing, record)
+            saved = self._repository.insert_record(
+                name, record, author=principal.username, comment=comment or "insert record"
+            )
         self._refresh(name)
         return saved
 
@@ -202,21 +223,23 @@ class DictionaryService:
         key: dict[str, Any],
         payload: dict[str, Any],
         comment: str,
+        expected_snapshot_id: int | None = None,
     ) -> dict[str, Any]:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
-        dictionary = self._repository.get_dictionary(name)
-        current_rows = self._repository.get_all_records(name)
-        validated_key = validate_key(dictionary, key)
-        key_tuple = record_key(dictionary, validated_key)
-        current = next((row for row in current_rows if record_key(dictionary, row) == key_tuple), None)
-        if current is None:
-            raise NotFoundError("Запись не найдена")
-        merged = {**current, **payload}
-        record = validate_record(dictionary, merged)
-        assert_unique(dictionary, current_rows, record, ignore_key=key_tuple)
-        saved = self._repository.update_record(
-            name, validated_key, record, author=principal.username, comment=comment or "update record"
-        )
+        with self._repository.exclusive_write(name, expected_snapshot_id):
+            dictionary = self._repository.get_dictionary(name)
+            current_rows = self._repository.get_all_records(name)
+            validated_key = validate_key(dictionary, key)
+            key_tuple = record_key(dictionary, validated_key)
+            current = next((row for row in current_rows if record_key(dictionary, row) == key_tuple), None)
+            if current is None:
+                raise NotFoundError("Запись не найдена")
+            merged = {**current, **payload}
+            record = validate_record(dictionary, merged)
+            assert_unique(dictionary, current_rows, record, ignore_key=key_tuple)
+            saved = self._repository.update_record(
+                name, validated_key, record, author=principal.username, comment=comment or "update record"
+            )
         self._refresh(name)
         return saved
 
@@ -225,17 +248,22 @@ class DictionaryService:
         dictionary = self._repository.get_dictionary(name)
         return self._repository.get_record(name, validate_key(dictionary, key))
 
-    def delete_record(self, principal: Principal, name: str, key: dict[str, Any], comment: str) -> None:
+    def delete_record(
+        self,
+        principal: Principal,
+        name: str,
+        key: dict[str, Any],
+        comment: str,
+        expected_snapshot_id: int | None = None,
+    ) -> None:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
-        dictionary = self._repository.get_dictionary(name)
-        validated = validate_key(dictionary, key)
-        try:
+        with self._repository.exclusive_write(name, expected_snapshot_id):
+            dictionary = self._repository.get_dictionary(name)
+            validated = validate_key(dictionary, key)
             self._repository.get_record(name, validated)
-        except NotFoundError:
-            raise
-        self._repository.delete_record(
-            name, validated, author=principal.username, comment=comment or "delete record"
-        )
+            self._repository.delete_record(
+                name, validated, author=principal.username, comment=comment or "delete record"
+            )
         self._refresh(name)
 
     def preview_import(
@@ -285,6 +313,7 @@ class DictionaryService:
         mapping: dict[str, str],
         mode: str,
         comment: str,
+        expected_snapshot_id: int | None = None,
     ) -> ImportValidation:
         validation = self.validate_import(principal, name, filename, content, mapping, mode)
         if not validation.valid:
@@ -292,16 +321,17 @@ class DictionaryService:
         rows = self._mapped_rows(name, filename, content, mapping)
         dictionary = self._repository.get_dictionary(name)
         records = [validate_record(dictionary, row) for row in rows]
-        if mode == "replace":
-            self._repository.replace_records(
-                name, records, author=principal.username, comment=comment or "import replace"
-            )
-        elif mode == "append":
-            self._repository.append_records(
-                name, records, author=principal.username, comment=comment or "import append"
-            )
-        else:
-            raise ValidationError("Режим импорта должен быть append или replace")
+        with self._repository.exclusive_write(name, expected_snapshot_id):
+            if mode == "replace":
+                self._repository.replace_records(
+                    name, records, author=principal.username, comment=comment or "import replace"
+                )
+            elif mode == "append":
+                self._repository.append_records(
+                    name, records, author=principal.username, comment=comment or "import append"
+                )
+            else:
+                raise ValidationError("Режим импорта должен быть append или replace")
         self._refresh(name)
         return validation
 
@@ -320,11 +350,19 @@ class DictionaryService:
         self._ensure(principal, Permission.DICT_HISTORY)
         return self._history.diff(name, left_id, right_id)
 
-    def rollback(self, principal: Principal, name: str, snapshot_id: int, comment: str) -> SnapshotInfo:
+    def rollback(
+        self,
+        principal: Principal,
+        name: str,
+        snapshot_id: int,
+        comment: str,
+        expected_snapshot_id: int | None = None,
+    ) -> SnapshotInfo:
         self._ensure(principal, Permission.DICT_ROLLBACK)
-        snapshot = self._history.rollback(
-            name, snapshot_id, author=principal.username, comment=comment or "rollback"
-        )
+        with self._repository.exclusive_write(name, expected_snapshot_id):
+            snapshot = self._history.rollback(
+                name, snapshot_id, author=principal.username, comment=comment or "rollback"
+            )
         self._refresh(name)
         return snapshot
 

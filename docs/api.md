@@ -6,7 +6,7 @@
 
 ## Аутентификация
 
-UI входит через Authorization Code + PKCE. У публичного клиента `dict-ui` отключён Direct Access Grants, поэтому password grant для примеров не используется.
+UI входит через Authorization Code + PKCE. У публичного клиента `dict-ui` отключён Direct Access Grants. Password grant разрешён только тестовому клиенту `dict-e2e` и используется сквозным тестом.
 
 Машинный доступ (client credentials):
 

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,7 +33,7 @@ from pyiceberg.types import (
 
 from dict_service.application.querying import apply_query
 from dict_service.config import Settings
-from dict_service.domain.errors import ConflictError, NotFoundError, ValidationError
+from dict_service.domain.errors import ConflictError, NotFoundError, PreconditionError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType, RecordPage, SnapshotDiff, SnapshotInfo
 from dict_service.domain.validation import record_key
 from dict_service.infrastructure.hive_compat import patch_hive_client
@@ -126,7 +128,7 @@ def _aware(value: datetime) -> datetime:
 class IcebergDictionaryStore:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
-        self._locks: dict[str, threading.Lock] = {}
+        self._locks: dict[str, threading.RLock] = {}
         self._locks_guard = threading.Lock()
         patch_hive_client()
         _ensure_bucket(settings)
@@ -147,9 +149,18 @@ class IcebergDictionaryStore:
         except NamespaceAlreadyExistsError:
             pass
 
-    def _lock(self, name: str) -> threading.Lock:
+    def _lock(self, name: str) -> threading.RLock:
         with self._locks_guard:
-            return self._locks.setdefault(name, threading.Lock())
+            return self._locks.setdefault(name, threading.RLock())
+
+    @contextmanager
+    def exclusive_write(self, name: str, expected_snapshot_id: int | None) -> Iterator[None]:
+        with self._lock(name):
+            if expected_snapshot_id is not None:
+                current = self.get_dictionary(name).current_snapshot_id
+                if current != expected_snapshot_id:
+                    raise PreconditionError()
+            yield
 
     def _ident(self, name: str) -> str:
         return f"{self._settings.dict_namespace}.{name}"
@@ -278,11 +289,17 @@ class IcebergDictionaryStore:
         self._write(lambda: table.append(empty, snapshot_properties=self._props(author, comment, "create")))
         return self.get_dictionary(dictionary.name)
 
-    def _purge_location(self, location: str) -> None:
+    def _purge_location(self, name: str, location: str) -> None:
         # PyIceberg 0.12.0 HiveCatalog.purge_table is not implemented, so drop metadata and delete the table prefix.
         without_scheme = location.split("://", 1)[-1]
         bucket, _, prefix = without_scheme.partition("/")
-        prefix = prefix.rstrip("/") + "/"
+        normalized = prefix.strip("/")
+        expected = f"{self._settings.dict_namespace}/{name}"
+        if bucket != self._settings.s3_bucket or normalized != expected or ".." in normalized.split("/"):
+            raise ValidationError(
+                "Отказ очищать объекты вне префикса таблицы",
+                details={"location": location, "expected": f"{self._settings.s3_bucket}/{expected}"},
+            )
         client = boto3.client(
             "s3",
             endpoint_url=self._settings.s3_endpoint,
@@ -292,16 +309,25 @@ class IcebergDictionaryStore:
             config=Config(s3={"addressing_style": "path"}),
         )
         paginator = client.get_paginator("list_objects_v2")
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        object_prefix = normalized + "/"
+        for page in paginator.paginate(Bucket=bucket, Prefix=object_prefix):
             objects = [{"Key": item["Key"]} for item in page.get("Contents", [])]
-            if objects:
-                client.delete_objects(Bucket=bucket, Delete={"Objects": objects})
+            if not objects:
+                continue
+            result = client.delete_objects(Bucket=bucket, Delete={"Objects": objects})
+            errors = result.get("Errors") or []
+            if errors:
+                raise ConflictError("Не удалось удалить объекты таблицы в MinIO", details={"errors": errors})
+        leftover = client.list_objects_v2(Bucket=bucket, Prefix=object_prefix, MaxKeys=1)
+        if leftover.get("KeyCount"):
+            raise ConflictError("После удаления в MinIO остались объекты таблицы")
 
     def delete_dictionary(self, name: str) -> None:
-        table = self._load(name)
-        location = table.location()
-        self._catalog.drop_table(self._ident(name))
-        self._purge_location(location)
+        with self._lock(name):
+            table = self._load(name)
+            location = table.location()
+            self._catalog.drop_table(self._ident(name))
+            self._purge_location(name, location)
 
     def _schema_matches(self, actual: list[FieldSchema], expected: list[FieldSchema]) -> bool:
         if len(actual) != len(expected):
@@ -342,48 +368,45 @@ class IcebergDictionaryStore:
                     return current_by_id[field.field_id]
                 return current_by_name.get(field.name)
 
+            matched_ids: set[int] = set()
+            for field in fields:
+                previous = previous_field(field)
+                if previous is not None:
+                    matched_ids.add(previous.field_id)
+            requested_pk = [field.name for field in fields if field.primary_key]
+            current_pk_ids = set(table.schema().identifier_field_ids or [])
+            dropping_identifier = any(
+                field.field_id in current_pk_ids and field.field_id not in matched_ids for field in current_fields
+            )
+            current_pk = [field.name for field in self._to_dictionary(name, table).fields if field.primary_key]
+            if dropping_identifier or current_pk != requested_pk:
+                rows = self._rows(name)
+                keys = [tuple(row.get(field_name) for field_name in requested_pk) for row in rows]
+                if any(any(part is None for part in key) for key in keys) or len(keys) != len(set(keys)):
+                    raise ValidationError("Новый первичный ключ должен быть заполнен и уникален в текущих данных")
+
             with table.update_schema(allow_incompatible_changes=True) as update:
                 for field in fields:
                     previous = previous_field(field)
                     if previous is None:
                         update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
                         continue
-                    if previous.name != field.name:
-                        update.rename_column(previous.name, field.name)
+                    # Updates address the current schema name; rename happens after them.
                     if (previous.doc or "") != (field.description or ""):
-                        update.update_column(field.name, doc=field.description or "")
+                        update.update_column(previous.name, doc=field.description or "")
                     previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
                     if previous_type and previous_type != field.type:
-                        update.update_column(field.name, field_type=TYPE_MAP[field.type]())
+                        update.update_column(previous.name, field_type=TYPE_MAP[field.type]())
                     if previous.required and not field.required:
-                        update.make_column_optional(field.name)
+                        update.make_column_optional(previous.name)
+                    if previous.name != field.name:
+                        update.rename_column(previous.name, field.name)
+                update.set_identifier_fields(*requested_pk)
+                for field in current_fields:
+                    if field.field_id not in matched_ids:
+                        update.delete_column(field.name)
 
             table = self._load(name)
-            current_pk = [field.name for field in self._to_dictionary(name, table).fields if field.primary_key]
-            requested_pk = [field.name for field in fields if field.primary_key]
-            if current_pk != requested_pk:
-                rows = self._rows(name)
-                keys = [tuple(row.get(field_name) for field_name in requested_pk) for row in rows]
-                if any(any(part is None for part in key) for key in keys) or len(keys) != len(set(keys)):
-                    raise ValidationError("Новый первичный ключ должен быть заполнен и уникален в текущих данных")
-                with table.update_schema() as update:
-                    update.set_identifier_fields(*requested_pk)
-
-            matched_ids: set[int] = set()
-            for field in fields:
-                previous = previous_field(field)
-                if previous is not None:
-                    matched_ids.add(previous.field_id)
-            table = self._load(name)
-            live = {field.field_id: field.name for field in table.schema().fields}
-            to_delete = [live[field_id] for field_id in current_by_id if field_id not in matched_ids and field_id in live]
-            if to_delete:
-                with table.update_schema(allow_incompatible_changes=True) as update:
-                    for column in to_delete:
-                        update.delete_column(column)
-
-            table = self._load(name)
-            dictionary = self._to_dictionary(name, table)
             props = {UNIQUE_PROP: json.dumps(_unique_names(fields))}
             if title is not None:
                 props["dict.title"] = title
@@ -416,6 +439,7 @@ class IcebergDictionaryStore:
         snapshot_id: int | None = None,
         as_of: datetime | None = None,
         row_filter: BooleanExpression | None = None,
+        stringify: bool = True,
     ) -> list[dict[str, Any]]:
         table = self._load(name)
         resolved = snapshot_id
@@ -434,26 +458,14 @@ class IcebergDictionaryStore:
         for row in arrow.to_pylist():
             item = {}
             for key, value in row.items():
-                if isinstance(value, datetime):
+                if stringify and isinstance(value, datetime):
+                    item[key] = value.isoformat()
+                elif stringify and hasattr(value, "isoformat") and not isinstance(value, str):
                     item[key] = value.isoformat()
                 else:
                     item[key] = value
             cleaned.append(item)
         return cleaned
-
-    def _pushdown_filter(self, dictionary: Dictionary, filters: dict[str, str]) -> BooleanExpression | None:
-        predicates: list[BooleanExpression] = []
-        by_name = {field.name: field for field in dictionary.fields}
-        for field_name, expected in filters.items():
-            field = by_name.get(field_name)
-            if field is None or field.type != FieldType.STRING or expected == "":
-                continue
-            predicates.append(EqualTo(term=field_name, value=expected))  # type: ignore[arg-type]
-        if not predicates:
-            return None
-        if len(predicates) == 1:
-            return predicates[0]
-        return And(*predicates)
 
     def list_records(
         self,
@@ -469,12 +481,8 @@ class IcebergDictionaryStore:
         as_of: datetime | None = None,
     ) -> RecordPage:
         dictionary = self.get_dictionary(name)
-        rows = self._rows(
-            name,
-            snapshot_id=snapshot_id,
-            as_of=as_of,
-            row_filter=self._pushdown_filter(dictionary, filters),
-        )
+        # String filters stay in apply_query so matching remains case-insensitive.
+        rows = self._rows(name, snapshot_id=snapshot_id, as_of=as_of)
         return apply_query(
             dictionary,
             rows,
@@ -660,7 +668,7 @@ class IcebergDictionaryStore:
                 raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
             table = self._load(name)
             dictionary = self._to_dictionary(name, table)
-            restored = self._rows(name)
+            restored = self._rows(name, stringify=False)
             # rollback_to_snapshot only moves the current pointer; write an auditable snapshot.
             self._write(
                 lambda: table.overwrite(

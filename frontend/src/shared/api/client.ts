@@ -59,6 +59,10 @@ export const api = {
     description: string;
     fields: FieldSchema[];
     comment: string;
+    historized?: boolean;
+    validity_preset?: string;
+    valid_from_column?: string;
+    valid_to_column?: string;
   }) =>
     request<Dictionary>("/api/v1/dictionaries", {
       method: "POST",
@@ -74,24 +78,26 @@ export const api = {
     }),
   listRecords: (name: string, params: URLSearchParams) =>
     request<RecordPage>(`/api/v1/dictionaries/${name}/records?${params.toString()}`),
-  insertRecord: (name: string, values: Record<string, unknown>, comment: string) =>
+  insertRecord: (name: string, values: Record<string, unknown>, comment: string, effectiveAt?: string) =>
     mutate(name, `/api/v1/dictionaries/${name}/records`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ values, comment }),
+      body: JSON.stringify({ values, comment, effective_at: effectiveAt || null }),
     }),
-  updateRecord: (name: string, values: Record<string, unknown>, comment: string) =>
+  updateRecord: (name: string, values: Record<string, unknown>, comment: string, effectiveAt?: string) =>
     mutate(name, `/api/v1/dictionaries/${name}/records`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ values, comment }),
+      body: JSON.stringify({ values, comment, effective_at: effectiveAt || null }),
     }),
-  deleteRecord: (name: string, values: Record<string, unknown>, comment: string) =>
+  deleteRecord: (name: string, values: Record<string, unknown>, comment: string, effectiveAt?: string) =>
     mutate<void>(name, `/api/v1/dictionaries/${name}/records`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ values, comment }),
+      body: JSON.stringify({ values, comment, effective_at: effectiveAt || null }),
     }),
+  recordHistory: (name: string, key: Record<string, string>) =>
+    request<Record<string, unknown>[]>(`/api/v1/dictionaries/${name}/records/history?${new URLSearchParams(key).toString()}`),
   previewImport: async (name: string, file: File) => {
     const token = await getToken();
     const body = new FormData();
@@ -124,6 +130,7 @@ export const api = {
     mapping: Record<string, string>,
     mode: string,
     comment: string,
+    effectiveAt?: string,
   ) => {
     const token = await getToken();
     const body = new FormData();
@@ -131,6 +138,7 @@ export const api = {
     body.append("mapping", JSON.stringify(mapping));
     body.append("mode", mode);
     body.append("comment", comment);
+    if (effectiveAt) body.append("effective_at", effectiveAt);
     const response = await fetch(`/api/v1/dictionaries/${name}/import/commit`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, ...(await matchHeaders(name)) },

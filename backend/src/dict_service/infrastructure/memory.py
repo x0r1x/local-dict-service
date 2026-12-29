@@ -42,7 +42,10 @@ class InMemoryDictionaryStore:
         if name not in self.tables:
             raise NotFoundError(f"Справочник {name} не найден")
         clone = deepcopy(self.tables[name])
-        clone.record_count = len(self.rows.get(name, []))
+        if clone.historized:
+            clone.record_count = sum(1 for row in self.rows.get(name, []) if row.get("is_current") and not row.get("deleted_flg"))
+        else:
+            clone.record_count = len(self.rows.get(name, []))
         return clone
 
     def create_dictionary(self, dictionary: Dictionary, *, author: str, comment: str) -> Dictionary:
@@ -58,6 +61,7 @@ class InMemoryDictionaryStore:
                 unique=field.unique,
                 description=field.description,
                 field_id=index + 1,
+                system=field.system,
             )
             for index, field in enumerate(stored.fields)
         ]
@@ -183,6 +187,34 @@ class InMemoryDictionaryStore:
         if len(self.rows[name]) == before:
             raise NotFoundError("Запись не найдена")
         self._commit(name, author, comment, "delete")
+
+    def apply_changeset(self, name: str, change_set: object, *, author: str, comment: str) -> int:
+        from dict_service.domain.scd.base import ChangeSet
+
+        if not isinstance(change_set, ChangeSet):
+            raise NotFoundError("Некорректный план изменения")
+        dictionary = self.get_dictionary(name)
+        if change_set.replace_all is not None:
+            self.rows[name] = deepcopy(change_set.replace_all)
+        else:
+            def physical(row: dict[str, Any]) -> tuple[Any, ...]:
+                key = record_key(dictionary, row)
+                if dictionary.historized:
+                    stamp = row.get(dictionary.valid_from_column)
+                    if isinstance(stamp, datetime):
+                        stamp = stamp.isoformat()
+                    return (*key, str(stamp))
+                return key
+
+            delete_keys = {physical(item) for item in change_set.deletes}
+            next_rows = [row for row in self.rows[name] if physical(row) not in delete_keys]
+            for updated in change_set.updates:
+                key = physical(updated)
+                next_rows = [deepcopy(updated) if physical(row) == key else row for row in next_rows]
+            next_rows.extend(deepcopy(change_set.inserts))
+            self.rows[name] = next_rows
+        self._commit(name, author, comment, "overwrite")
+        return len(change_set.inserts) + len(change_set.updates) + len(change_set.deletes)
 
     def replace_records(self, name: str, records: list[dict[str, Any]], *, author: str, comment: str) -> int:
         self.get_dictionary(name)

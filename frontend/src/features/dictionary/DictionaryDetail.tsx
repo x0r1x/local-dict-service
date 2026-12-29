@@ -50,7 +50,7 @@ export function DictionaryDetail({
         {tab === "records" && <RecordsPanel dictionary={dictionary} me={me} snapshotId={travel} />}
         {tab === "schema" && (
           <div className="stack">
-            <SchemaEditor fields={fields} onChange={setFields} readOnly={!can(me.permissions, "dict.schema")} />
+            <SchemaEditor fields={fields.filter((field) => !field.system)} onChange={setFields} readOnly={!can(me.permissions, "dict.schema")} />
             {can(me.permissions, "dict.schema") && (
               <button
                 className="btn"

@@ -20,6 +20,7 @@ class FieldIn(BaseModel):
     unique: bool = False
     description: str = ""
     field_id: int | None = None
+    system: bool = False
 
 
 class FieldOut(FieldIn):
@@ -32,6 +33,10 @@ class DictionaryCreate(BaseModel):
     description: str = ""
     fields: list[FieldIn]
     comment: str = ""
+    historized: bool = True
+    validity_preset: str = "valid"
+    valid_from_column: str | None = None
+    valid_to_column: str | None = None
 
 
 class DictionaryOut(BaseModel):
@@ -42,6 +47,9 @@ class DictionaryOut(BaseModel):
     location: str | None = None
     current_snapshot_id: int | None = None
     record_count: int | None = None
+    historized: bool = False
+    valid_from_column: str = "valid_from_dttm"
+    valid_to_column: str = "valid_to_dttm"
 
 
 class SchemaUpdate(BaseModel):
@@ -61,6 +69,7 @@ class RecordPageOut(BaseModel):
 class RecordWrite(BaseModel):
     values: dict[str, Any]
     comment: str = ""
+    effective_at: datetime | None = None
 
 
 class BulkUpsertIn(BaseModel):

@@ -22,8 +22,13 @@ export function RecordsPanel({
   const [total, setTotal] = useState(0);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [effectiveAt, setEffectiveAt] = useState("");
+  const [asOfDate, setAsOfDate] = useState("");
+  const [history, setHistory] = useState<Record<string, unknown>[] | null>(null);
   const pageSize = 10;
   const writable = can(me.permissions, "dict.write_records") && !snapshotId;
+  const businessFields = dictionary.fields.filter((field) => !field.system);
+  const visibleFields = dictionary.historized ? dictionary.fields : businessFields;
 
   async function load() {
     const params = new URLSearchParams({
@@ -38,6 +43,7 @@ export function RecordsPanel({
       params.set("filter_value", filterValue);
     }
     if (snapshotId) params.set("snapshot_id", String(snapshotId));
+    if (asOfDate) params.set("as_of_date", asOfDate);
     const data = await api.listRecords(dictionary.name, params);
     setRows(data.items);
     setTotal(data.total);
@@ -45,7 +51,7 @@ export function RecordsPanel({
 
   useEffect(() => {
     load().catch((err: Error) => setError(err.message));
-  }, [dictionary.name, page, sortBy, sortDir, snapshotId]);
+  }, [dictionary.name, page, sortBy, sortDir, snapshotId, asOfDate]);
 
   return (
     <div className="stack">
@@ -62,6 +68,11 @@ export function RecordsPanel({
           <option value="asc">по возрастанию</option>
           <option value="desc">по убыванию</option>
         </select>
+        {dictionary.historized && (
+          <label>Состояние на дату
+            <input type="datetime-local" value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
+          </label>
+        )}
         <button className="btn secondary" onClick={() => { setPage(1); load().catch((err: Error) => setError(err.message)); }}>Применить</button>
         {can(me.permissions, "dict.export") && (
           <>
@@ -71,23 +82,54 @@ export function RecordsPanel({
         )}
       </div>
       {error && <div className="error">{error}</div>}
+      {history && (
+        <div className="card stack">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <strong>Версии записи</strong>
+            <button className="btn secondary" onClick={() => setHistory(null)}>Закрыть</button>
+          </div>
+          <table>
+            <thead>
+              <tr>{visibleFields.map((field) => <th key={field.name}>{field.name}</th>)}</tr>
+            </thead>
+            <tbody>
+              {history.map((row, index) => (
+                <tr key={index}>{visibleFields.map((field) => <td key={field.name}>{String(row[field.name] ?? "")}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       <table>
         <thead>
           <tr>
-            {dictionary.fields.map((field) => <th key={field.name}>{field.name}</th>)}
+            {visibleFields.map((field) => <th key={field.name}>{field.name}</th>)}
             {writable && <th></th>}
           </tr>
         </thead>
         <tbody>
           {rows.map((row, index) => (
             <tr key={index}>
-              {dictionary.fields.map((field) => <td key={field.name}>{String(row[field.name] ?? "")}</td>)}
-              {writable && (
-                <td className="row">
-                  <button className="btn secondary" onClick={() => setDraft(Object.fromEntries(dictionary.fields.map((field) => [field.name, String(row[field.name] ?? "")])))}>Изменить</button>
-                  <button className="btn danger" onClick={() => api.deleteRecord(dictionary.name, row, "удаление").then(load).catch((err: Error) => setError(err.message))}>Удалить</button>
-                </td>
-              )}
+              {visibleFields.map((field) => <td key={field.name}>{String(row[field.name] ?? "")}</td>)}
+              <td className="row">
+                {dictionary.historized && (
+                  <button
+                    className="btn secondary"
+                    onClick={() => {
+                      const key = Object.fromEntries(businessFields.filter((field) => field.primary_key).map((field) => [field.name, String(row[field.name] ?? "")]));
+                      api.recordHistory(dictionary.name, key).then(setHistory).catch((err: Error) => setError(err.message));
+                    }}
+                  >
+                    Версии
+                  </button>
+                )}
+                {writable && (
+                  <>
+                    <button className="btn secondary" onClick={() => setDraft(Object.fromEntries(businessFields.map((field) => [field.name, String(row[field.name] ?? "")])))}>Изменить</button>
+                    <button className="btn danger" onClick={() => api.deleteRecord(dictionary.name, row, "удаление", effectiveAt).then(load).catch((err: Error) => setError(err.message))}>Удалить</button>
+                  </>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -101,15 +143,20 @@ export function RecordsPanel({
         <div className="card stack">
           <strong>Запись</strong>
           <div className="grid-2">
-            {dictionary.fields.map((field) => (
+            {businessFields.map((field) => (
               <label key={field.name}>{field.name}
                 <input value={draft[field.name] || ""} onChange={(e) => setDraft({ ...draft, [field.name]: e.target.value })} />
               </label>
             ))}
           </div>
+          {dictionary.historized && (
+            <label>Дата действия
+              <input type="datetime-local" value={effectiveAt} onChange={(e) => setEffectiveAt(e.target.value)} />
+            </label>
+          )}
           <div className="row">
-            <button className="btn" onClick={() => api.insertRecord(dictionary.name, draft, "добавление").then(() => { setDraft({}); return load(); }).catch((err: Error) => setError(err.message))}>Добавить</button>
-            <button className="btn secondary" onClick={() => api.updateRecord(dictionary.name, draft, "изменение").then(load).catch((err: Error) => setError(err.message))}>Сохранить изменения</button>
+            <button className="btn" onClick={() => api.insertRecord(dictionary.name, draft, "добавление", effectiveAt).then(() => { setDraft({}); return load(); }).catch((err: Error) => setError(err.message))}>Добавить</button>
+            <button className="btn secondary" onClick={() => api.updateRecord(dictionary.name, draft, "изменение", effectiveAt).then(load).catch((err: Error) => setError(err.message))}>Сохранить изменения</button>
           </div>
         </div>
       )}

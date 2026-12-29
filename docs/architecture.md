@@ -7,6 +7,10 @@
 ```
 backend/src/dict_service/
   domain/            сущности, типы полей, правила валидации, политика ролей
+    scd/             стратегии историзации
+      base.py        интерфейс ScdStrategy, ChangeSet, ValidityInterval
+      scd1/          SCD Type 1: перезапись и физическое удаление
+      scd2/          SCD Type 2: интервалы действия и логическое удаление
   application/       сценарии и порты (репозиторий, история снимков, импорт/экспорт, IdP)
   infrastructure/    адаптеры PyIceberg+Hive+MinIO, Impala, Keycloak, CSV/XLSX
   api/               FastAPI-роутеры, DTO, DI, RFC 9457
@@ -41,3 +45,14 @@ flowchart LR
 ```
 
 Инварианты записи: первичный ключ и unique-поля проверяются сервисом, запись сериализуется на таблицу, конфликт commit Iceberg отдаётся как `409`. Фильтры Iceberg собираются expression-объектами.
+
+## Историзация записей
+
+Тип историзации хранится у справочника. Фабрика `application/scd_factory.py` выбирает стратегию:
+
+- `historized=false` → `Scd1Strategy`: изменение перезаписывает строку, удаление физическое.
+- `historized=true` → `Scd2Strategy`: изменение закрывает текущий интервал и открывает новую версию, удаление логическое.
+
+Стратегия только планирует `ChangeSet` (`inserts`, `updates`, `deletes`, `replace_all`) и проверяет инварианты. Сервис передаёт план в `DictionaryRepository.apply_changeset`, адаптер применяет его одним overwrite. Адаптер не выбирает правила SCD.
+
+Новый тип, например SCD3 или SCD4, добавляется отдельным пакетом в `domain/scd/`, реализует `ScdStrategy` и регистрируется в фабрике. Доменные стратегии не импортируют FastAPI, PyIceberg и Keycloak.

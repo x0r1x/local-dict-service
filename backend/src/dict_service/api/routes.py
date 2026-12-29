@@ -67,6 +67,7 @@ def _fields(items) -> list[FieldSchema]:
             unique=item.unique,
             description=item.description,
             field_id=item.field_id,
+            system=item.system,
         )
         for item in items
     ]
@@ -86,9 +87,13 @@ def _dict_out(item: Dictionary) -> DictionaryOut:
                 unique=field.unique,
                 description=field.description,
                 field_id=field.field_id,
+                system=field.system,
             )
             for field in item.fields
         ],
+        historized=item.historized,
+        valid_from_column=item.valid_from_column,
+        valid_to_column=item.valid_to_column,
         location=item.location,
         current_snapshot_id=item.current_snapshot_id,
         record_count=item.record_count,
@@ -141,6 +146,10 @@ def create_dictionary(
         description=payload.description,
         fields=_fields(payload.fields),
         comment=payload.comment,
+        historized=payload.historized,
+        validity_preset=payload.validity_preset,
+        valid_from_column=payload.valid_from_column,
+        valid_to_column=payload.valid_to_column,
     )
     return _dict_out(created)
 
@@ -205,6 +214,7 @@ def list_records(
     page_size: int = Query(25, ge=1, le=500),
     snapshot_id: int | None = None,
     as_of: datetime | None = None,
+    as_of_date: datetime | None = None,
     filter_field: str | None = None,
     filter_value: str | None = None,
 ) -> RecordPageOut:
@@ -223,6 +233,7 @@ def list_records(
         page_size=page_size,
         snapshot_id=snapshot_id,
         as_of=as_of,
+        as_of_date=as_of_date,
     )
     return RecordPageOut(
         items=page_data.items,
@@ -230,6 +241,29 @@ def list_records(
         page=page_data.page,
         page_size=page_data.page_size,
     )
+
+
+@router.get("/dictionaries/{name}/records/history")
+def record_history(
+    name: str,
+    request: Request,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_HISTORY))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> list[dict[str, Any]]:
+    key = {key: value for key, value in request.query_params.items()}
+    return service.record_history(principal, name, key)
+
+
+@router.delete("/dictionaries/{name}/records/purge", status_code=204)
+def purge_record(
+    name: str,
+    payload: RecordWrite,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_DELETE))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    if_match: Annotated[str | None, Header()] = None,
+) -> None:
+    expected = _require_match(service, principal, name, if_match)
+    service.purge_record(principal, name, payload.values, expected)
 
 
 @router.get("/dictionaries/{name}/records/lookup")
@@ -265,7 +299,7 @@ def insert_record(
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
     expected = _require_match(service, principal, name, if_match)
-    return service.insert_record(principal, name, payload.values, payload.comment, expected)
+    return service.insert_record(principal, name, payload.values, payload.comment, expected, payload.effective_at)
 
 
 @router.put("/dictionaries/{name}/records")
@@ -277,7 +311,9 @@ def update_record(
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
     expected = _require_match(service, principal, name, if_match)
-    return service.update_record(principal, name, payload.values, payload.values, payload.comment, expected)
+    return service.update_record(
+        principal, name, payload.values, payload.values, payload.comment, expected, payload.effective_at
+    )
 
 
 @router.delete("/dictionaries/{name}/records", status_code=204)
@@ -289,7 +325,7 @@ def delete_record(
     if_match: Annotated[str | None, Header()] = None,
 ) -> None:
     expected = _require_match(service, principal, name, if_match)
-    service.delete_record(principal, name, payload.values, payload.comment, expected)
+    service.delete_record(principal, name, payload.values, payload.comment, expected, payload.effective_at)
 
 
 @router.post("/dictionaries/{name}/import/preview", response_model=ImportPreviewOut)
@@ -342,6 +378,7 @@ async def commit_import(
     mapping: str = Form(...),
     mode: str = Form("append"),
     comment: str = Form(""),
+    effective_at: str = Form(""),
     if_match: Annotated[str | None, Header()] = None,
 ) -> ImportValidationOut:
     expected = _require_match(service, principal, name, if_match)
@@ -355,6 +392,7 @@ async def commit_import(
         mode,
         comment,
         expected,
+        effective_at or None,
     )
     return ImportValidationOut(
         valid=result.valid,

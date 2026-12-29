@@ -16,6 +16,7 @@ export interface FieldSchema {
   unique: boolean;
   description: string;
   field_id?: number | null;
+  system?: boolean;
 }
 
 export interface Dictionary {
@@ -26,6 +27,9 @@ export interface Dictionary {
   location?: string | null;
   current_snapshot_id?: number | null;
   record_count?: number | null;
+  historized?: boolean;
+  valid_from_column?: string;
+  valid_to_column?: string;
 }
 
 export interface RecordPage {

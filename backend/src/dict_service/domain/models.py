@@ -35,6 +35,7 @@ class FieldSchema:
     unique: bool = False
     description: str = ""
     field_id: int | None = None
+    system: bool = False
 
     @property
     def is_unique(self) -> bool:
@@ -50,6 +51,9 @@ class Dictionary:
     location: str | None = None
     current_snapshot_id: int | None = None
     record_count: int | None = None
+    historized: bool = False
+    valid_from_column: str = "valid_from_dttm"
+    valid_to_column: str = "valid_to_dttm"
 
 
 @dataclass

@@ -9,6 +9,7 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
   const [mode, setMode] = useState("append");
   const [validation, setValidation] = useState<ImportValidation | null>(null);
   const [error, setError] = useState("");
+  const [effectiveAt, setEffectiveAt] = useState("");
 
   return (
     <div className="stack">
@@ -42,7 +43,7 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
                   <td>
                     <select value={mapping[column] || ""} onChange={(e) => setMapping({ ...mapping, [column]: e.target.value })}>
                       <option value="">—</option>
-                      {dictionary.fields.map((field) => <option key={field.name}>{field.name}</option>)}
+                      {dictionary.fields.filter((field) => !field.system).map((field) => <option key={field.name}>{field.name}</option>)}
                     </select>
                   </td>
                 </tr>
@@ -50,6 +51,11 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
             </tbody>
           </table>
           <div className="row">
+            {dictionary.historized && (
+              <label>Дата действия
+                <input type="datetime-local" value={effectiveAt} onChange={(e) => setEffectiveAt(e.target.value)} />
+              </label>
+            )}
             <select value={mode} onChange={(e) => setMode(e.target.value)}>
               <option value="append">Добавить к существующим</option>
               <option value="replace">Полная замена</option>
@@ -73,7 +79,7 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
               onClick={async () => {
                 if (!file) return;
                 try {
-                  await api.commitImport(dictionary.name, file, mapping, mode, "импорт");
+                  await api.commitImport(dictionary.name, file, mapping, mode, "импорт", effectiveAt);
                   await onDone();
                 } catch (err) {
                   setError((err as Error).message);

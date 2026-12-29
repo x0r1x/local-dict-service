@@ -203,19 +203,27 @@ class IcebergDictionaryStore:
     def _to_dictionary(self, name: str, table) -> Dictionary:
         identifier_ids = set(table.schema().identifier_field_ids or [])
         unique_names = self._unique_from_props(table)
-        fields = [
-            FieldSchema(
-                name=field.name,
-                type=REVERSE_TYPE.get(type(field.field_type).__name__, FieldType.STRING),
-                required=field.required,
-                primary_key=field.field_id in identifier_ids,
-                unique=field.field_id in identifier_ids or field.name in unique_names,
-                description=field.doc or "",
-                field_id=field.field_id,
-            )
-            for field in table.schema().fields
-        ]
         props = table.metadata.properties
+        historized = props.get("dict.historized") == "true"
+        valid_from = props.get("dict.valid-from", "valid_from_dttm")
+        valid_to = props.get("dict.valid-to", "valid_to_dttm")
+        business_keys = set(json.loads(props.get("dict.business-key", "[]")))
+        system_names = {valid_from, valid_to, "is_current", "deleted_flg", "changed_by", "change_comment"}
+        fields = []
+        for field in table.schema().fields:
+            business_pk = field.name in business_keys if business_keys else field.field_id in identifier_ids
+            fields.append(
+                FieldSchema(
+                    name=field.name,
+                    type=REVERSE_TYPE.get(type(field.field_type).__name__, FieldType.STRING),
+                    required=field.required,
+                    primary_key=business_pk,
+                    unique=business_pk or field.name in unique_names,
+                    description=field.doc or "",
+                    field_id=field.field_id,
+                    system=historized and field.name in system_names,
+                )
+            )
         current = table.current_snapshot()
         return Dictionary(
             name=name,
@@ -225,6 +233,9 @@ class IcebergDictionaryStore:
             location=table.location(),
             current_snapshot_id=current.snapshot_id if current else None,
             record_count=self._record_count(table),
+            historized=historized,
+            valid_from_column=valid_from,
+            valid_to_column=valid_to,
         )
 
     def _schema(self, fields: list[FieldSchema]) -> Schema:
@@ -241,7 +252,7 @@ class IcebergDictionaryStore:
                     doc=field.description or None,
                 )
             )
-            if field.primary_key:
+            if field.primary_key or field.name == getattr(self, "_pending_valid_from", None):
                 identifier_ids.append(field_id)
         return Schema(*nested, identifier_field_ids=identifier_ids)
 
@@ -250,7 +261,15 @@ class IcebergDictionaryStore:
         schema_fields = []
         for field in dictionary.fields:
             schema_fields.append(pa.field(field.name, ARROW_MAP[field.type], nullable=not field.required))
-            arrays[field.name] = [row.get(field.name) for row in rows]
+            values = []
+            for row in rows:
+                value = row.get(field.name)
+                if field.type == FieldType.TIMESTAMP and isinstance(value, str):
+                    value = datetime.fromisoformat(value)
+                elif field.type == FieldType.DATE and isinstance(value, str):
+                    value = datetime.fromisoformat(value).date()
+                values.append(value)
+            arrays[field.name] = values
         return pa.Table.from_pydict(arrays, schema=pa.schema(schema_fields))
 
     def _props(self, author: str, comment: str, operation: str) -> dict[str, str]:
@@ -261,6 +280,10 @@ class IcebergDictionaryStore:
             "dict.title": dictionary.title,
             "dict.description": dictionary.description,
             UNIQUE_PROP: json.dumps(_unique_names(dictionary.fields)),
+            "dict.historized": "true" if dictionary.historized else "false",
+            "dict.valid-from": dictionary.valid_from_column,
+            "dict.valid-to": dictionary.valid_to_column,
+            "dict.business-key": json.dumps([field.name for field in dictionary.fields if field.primary_key]),
             "format-version": "2",
         }
 
@@ -276,6 +299,7 @@ class IcebergDictionaryStore:
 
     def create_dictionary(self, dictionary: Dictionary, *, author: str, comment: str) -> Dictionary:
         location = f"{self._settings.warehouse_uri.rstrip('/')}/{self._settings.dict_namespace}/{dictionary.name}"
+        self._pending_valid_from = dictionary.valid_from_column if dictionary.historized else None
         try:
             table = self._catalog.create_table(
                 self._ident(dictionary.name),
@@ -564,6 +588,41 @@ class IcebergDictionaryStore:
             self._write(lambda: table.delete(predicate, snapshot_properties=self._props(author, comment, "delete")))
             if self._rows(name, row_filter=predicate):
                 raise ConflictError("Запись не была удалена")
+
+    def apply_changeset(self, name: str, change_set: object, *, author: str, comment: str) -> int:
+        from dict_service.domain.scd.base import ChangeSet
+
+        if not isinstance(change_set, ChangeSet):
+            raise ValidationError("Некорректный план изменения")
+        with self._lock(name):
+            dictionary = self.get_dictionary(name)
+            if change_set.replace_all is not None:
+                next_rows = list(change_set.replace_all)
+            else:
+                next_rows = self._rows(name, stringify=False)
+                delete_keys = {self._physical_key(dictionary, item) for item in change_set.deletes}
+                next_rows = [row for row in next_rows if self._physical_key(dictionary, row) not in delete_keys]
+                for updated in change_set.updates:
+                    key = self._physical_key(dictionary, updated)
+                    next_rows = [updated if self._physical_key(dictionary, row) == key else row for row in next_rows]
+                next_rows.extend(change_set.inserts)
+            table = self._load(name)
+            self._write(
+                lambda: table.overwrite(
+                    self._arrow(dictionary, next_rows),
+                    snapshot_properties=self._props(author, comment, "overwrite"),
+                )
+            )
+            return len(change_set.inserts) + len(change_set.updates) + len(change_set.deletes)
+
+    def _physical_key(self, dictionary: Dictionary, row: dict[str, Any]) -> tuple[Any, ...]:
+        key = tuple(row.get(field.name) for field in dictionary.fields if field.primary_key)
+        if dictionary.historized:
+            stamp = row.get(dictionary.valid_from_column)
+            if isinstance(stamp, datetime):
+                stamp = stamp.isoformat()
+            return (*key, str(stamp))
+        return key
 
     def replace_records(self, name: str, records: list[dict[str, Any]], *, author: str, comment: str) -> int:
         with self._lock(name):

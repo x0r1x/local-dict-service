@@ -126,11 +126,16 @@ class Api:
         return response.json()
 
 
+SYSTEM_COLUMNS = {"valid_from_dttm", "valid_to_dttm", "is_current", "deleted_flg", "changed_by", "change_comment"}
+
+
 def _normalize(rows: list[dict]) -> list[dict]:
     cleaned = []
     for row in rows:
         item = {}
         for key, value in row.items():
+            if key in SYSTEM_COLUMNS:
+                continue
             if isinstance(value, float) and value.is_integer():
                 item[key] = int(value) if key == "qty" else value
             else:
@@ -252,7 +257,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     ]
     before = len(admin.snapshots(DICT))
     _import(admin, DICT, "products.csv", _csv(csv_rows), "append", "csv append")
-    snapshots = _assert_history(admin, DICT, "admin", "csv append", "append", before)
+    snapshots = _assert_history(admin, DICT, "admin", "csv append", "overwrite", before)
     after_csv = snapshots[0]["snapshot_id"]
     assert _normalize(admin.records(DICT)) == _normalize(csv_rows)
 
@@ -269,7 +274,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     ]
     before = len(admin.snapshots(DICT))
     _import(etl, DICT, "products.xlsx", _xlsx(xlsx_rows), "append", "xlsx append")
-    _assert_history(admin, DICT, "service-account-dict-etl", "xlsx append", "append", before)
+    _assert_history(admin, DICT, "service-account-dict-etl", "xlsx append", "overwrite", before)
     assert {row["sku"] for row in admin.records(DICT)} == {"A-1", "B-2", "C-3"}
 
     replacement = [
@@ -319,6 +324,15 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     assert response.status_code == 200, response.text
     snapshots = _assert_history(admin, DICT, "admin", "update alpha", "overwrite", before)
     after_update = snapshots[0]["snapshot_id"]
+    versions = admin.request("GET", f"/api/v1/dictionaries/{DICT}/records/history", params={"sku": "A-1"})
+    assert versions.status_code == 200, versions.text
+    history_rows = versions.json()
+    assert len(history_rows) == 2
+    assert history_rows[0]["is_current"] is False
+    assert history_rows[0]["valid_to_dttm"] == history_rows[1]["valid_from_dttm"]
+    assert history_rows[1]["is_current"] is True
+    assert str(history_rows[1]["valid_to_dttm"]).startswith("9999-12-31")
+    assert history_rows[1]["qty"] == 9
 
     conflict = admin.request(
         "PUT",
@@ -345,7 +359,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
         json={"values": inserted, "comment": "insert epsilon"},
     )
     assert response.status_code == 201, response.text
-    _assert_history(admin, DICT, "admin", "insert epsilon", "append", before)
+    _assert_history(admin, DICT, "admin", "insert epsilon", "overwrite", before)
 
     before = len(admin.snapshots(DICT))
     response = admin.request(
@@ -355,7 +369,10 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
         json={"values": {"sku": "D-4"}, "comment": "delete delta"},
     )
     assert response.status_code == 204, response.text
-    snapshots = _assert_history(admin, DICT, "admin", "delete delta", "delete", before)
+    deleted_versions = admin.request("GET", f"/api/v1/dictionaries/{DICT}/records/history", params={"sku": "D-4"}).json()
+    assert deleted_versions[-1]["deleted_flg"] is True
+    assert deleted_versions[-1]["is_current"] is False
+    snapshots = _assert_history(admin, DICT, "admin", "delete delta", "overwrite", before)
     after_delete = snapshots[0]["snapshot_id"]
     assert {row["sku"] for row in admin.records(DICT)} == {"A-1", "E-5"}
 
@@ -407,9 +424,12 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     _assert_history(admin, DICT, "admin", "update after schema", "overwrite", before)
 
     traveled = admin.records(DICT, snapshot_id=after_replace)
-    assert _normalize(traveled) == _normalize(replacement)
+    assert {"A-1", "B-2", "C-3", "D-4"} <= {row["sku"] for row in traveled}
     as_of = admin.records(DICT, as_of=replace_time)
-    assert _normalize(as_of) == _normalize(replacement)
+    assert {"A-1", "B-2", "C-3", "D-4"} <= {row["sku"] for row in as_of}
+    business_as_of = admin.records(DICT, as_of_date=replace_time)
+    assert {row["sku"] for row in business_as_of} == {"A-1", "D-4"}
+    assert next(row for row in business_as_of if row["sku"] == "A-1")["name"] == "Alpha"
 
     diff = admin.request(
         "GET",
@@ -448,6 +468,12 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
         "active",
         "updated_at",
         "note",
+        "valid_from_dttm",
+        "valid_to_dttm",
+        "is_current",
+        "deleted_flg",
+        "changed_by",
+        "change_comment",
     }
     restored_rows = admin.records(DICT)
     assert {row["sku"] for row in restored_rows} == {"A-1", "E-5"}

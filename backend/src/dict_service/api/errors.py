@@ -11,6 +11,9 @@ from dict_service.domain.errors import (
     DomainError,
     ForbiddenError,
     NotFoundError,
+    PreconditionError,
+    PreconditionRequiredError,
+    QueryEngineError,
     UnauthorizedError,
     ValidationError,
 )
@@ -23,6 +26,9 @@ STATUS = {
     ConflictError: 409,
     ForbiddenError: 403,
     UnauthorizedError: 401,
+    PreconditionError: 412,
+    PreconditionRequiredError: 428,
+    QueryEngineError: 502,
 }
 
 TITLES = {
@@ -33,7 +39,9 @@ TITLES = {
     409: "Conflict",
     412: "Precondition Failed",
     422: "Validation Error",
+    428: "Precondition Required",
     500: "Internal Server Error",
+    502: "Bad Gateway",
 }
 
 

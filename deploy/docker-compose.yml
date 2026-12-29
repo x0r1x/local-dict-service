@@ -32,7 +32,7 @@ services:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
     healthcheck:
-      test: ["CMD", "/usr/bin/minio", "--version"]
+      test: ["CMD", "mc", "ready", "local"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -133,7 +133,7 @@ services:
       minio-init:
         condition: service_completed_successfully
       keycloak:
-        condition: service_started
+        condition: service_healthy
     environment:
       HIVE_URI: thrift://hive-metastore:9083
       S3_ENDPOINT: http://minio:9000
@@ -166,7 +166,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health')"]
       interval: 10s
       timeout: 5s
       retries: 20

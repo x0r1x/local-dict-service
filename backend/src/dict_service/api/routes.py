@@ -1,11 +1,12 @@
+import json
 from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
-from fastapi.responses import JSONResponse
 
 from dict_service.api.deps import get_principal, get_service, principal_payload, require
 from dict_service.api.schemas import (
+    BulkUpsertIn,
     DictionaryCreate,
     DictionaryOut,
     DiffOut,
@@ -22,10 +23,36 @@ from dict_service.api.schemas import (
 )
 from dict_service.application.services import DictionaryService
 from dict_service.config import Settings, get_settings
+from dict_service.domain.errors import PreconditionError, PreconditionRequiredError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, Principal
 from dict_service.domain.permissions import Permission
 
 router = APIRouter(prefix="/api/v1")
+
+
+def _require_match(service: DictionaryService, principal: Principal, name: str, if_match: str | None) -> None:
+    if not if_match:
+        raise PreconditionRequiredError("Требуется заголовок If-Match с ETag текущего снимка")
+    current = service.get_dictionary(principal, name)
+    if current.current_snapshot_id is None or if_match.strip().strip('"') != str(current.current_snapshot_id):
+        raise PreconditionError("ETag does not match the current snapshot")
+
+
+async def _read_upload(file: UploadFile, limit: int) -> bytes:
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise ValidationError("Файл превышает допустимый размер")
+    return content
+
+
+def _parse_mapping(raw: str) -> dict[str, str]:
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValidationError("mapping должен быть JSON-объектом") from exc
+    if not isinstance(parsed, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in parsed.items()):
+        raise ValidationError("mapping должен быть объектом строк")
+    return parsed
 
 
 def _fields(items) -> list[FieldSchema]:
@@ -72,8 +99,8 @@ def health() -> dict[str, str]:
 
 
 @router.get("/ready", summary="Readiness probe", tags=["system"])
-def ready(request: Request) -> dict[str, str]:
-    request.app.state.dictionary_service._repository.list_dictionaries()
+def ready(service: Annotated[DictionaryService, Depends(get_service)]) -> dict[str, str]:
+    service.ping()
     return {"status": "ready"}
 
 
@@ -134,7 +161,9 @@ def delete_dictionary(
     name: str,
     principal: Annotated[Principal, Depends(require(Permission.DICT_DELETE))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    if_match: Annotated[str | None, Header()] = None,
 ) -> None:
+    _require_match(service, principal, name, if_match)
     service.delete_dictionary(principal, name)
 
 
@@ -144,21 +173,10 @@ def update_schema(
     payload: SchemaUpdate,
     principal: Annotated[Principal, Depends(require(Permission.DICT_SCHEMA))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    response: Response,
     if_match: Annotated[str | None, Header()] = None,
 ) -> DictionaryOut:
-    current = service.get_dictionary(principal, name)
-    if if_match and current.current_snapshot_id is not None and if_match.strip('"') != str(current.current_snapshot_id):
-        return JSONResponse(  # type: ignore[return-value]
-            status_code=412,
-            media_type="application/problem+json",
-            content={
-                "type": "https://local-dict-service/problems/precondition_failed",
-                "title": "Precondition Failed",
-                "status": 412,
-                "detail": "ETag does not match the current snapshot",
-                "instance": f"/api/v1/dictionaries/{name}/schema",
-            },
-        )
+    _require_match(service, principal, name, if_match)
     updated = service.update_schema(
         principal,
         name,
@@ -167,13 +185,15 @@ def update_schema(
         description=payload.description,
         comment=payload.comment,
     )
+    if updated.current_snapshot_id is not None:
+        response.headers["ETag"] = f'"{updated.current_snapshot_id}"'
     return _dict_out(updated)
 
 
 @router.get("/dictionaries/{name}/records", response_model=RecordPageOut)
 def list_records(
     name: str,
-    principal: Annotated[Principal, Depends(get_principal)],
+    principal: Annotated[Principal, Depends(require(Permission.DICT_READ))],
     service: Annotated[DictionaryService, Depends(get_service)],
     search: str | None = None,
     sort_by: str | None = None,
@@ -185,6 +205,9 @@ def list_records(
     filter_field: str | None = None,
     filter_value: str | None = None,
 ) -> RecordPageOut:
+    if snapshot_id is not None or as_of is not None:
+        # History permission is enforced again in the service for time travel.
+        service.list_snapshots(principal, name)
     filters = {filter_field: filter_value} if filter_field and filter_value is not None else {}
     page_data = service.list_records(
         principal,
@@ -206,25 +229,39 @@ def list_records(
     )
 
 
+@router.get("/dictionaries/{name}/records/lookup")
+def lookup_record(
+    name: str,
+    request: Request,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_READ))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> dict[str, Any]:
+    key = {key: value for key, value in request.query_params.items()}
+    return service.get_record(principal, name, key)
+
+
 @router.post("/dictionaries/{name}/records/bulk", summary="Bulk upsert records")
 def bulk_records(
     name: str,
-    payload: dict[str, Any],
+    payload: BulkUpsertIn,
     principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    if_match: Annotated[str | None, Header()] = None,
 ) -> dict[str, int]:
-    rows = payload.get("items") or []
-    count = service.bulk_upsert(principal, name, rows, str(payload.get("comment") or "bulk upsert"))
+    _require_match(service, principal, name, if_match)
+    count = service.bulk_upsert(principal, name, payload.items, payload.comment)
     return {"upserted": count}
 
 
-@router.post("/dictionaries/{name}/records")
+@router.post("/dictionaries/{name}/records", status_code=201)
 def insert_record(
     name: str,
     payload: RecordWrite,
     principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    if_match: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
+    _require_match(service, principal, name, if_match)
     return service.insert_record(principal, name, payload.values, payload.comment)
 
 
@@ -234,7 +271,9 @@ def update_record(
     payload: RecordWrite,
     principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    if_match: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
+    _require_match(service, principal, name, if_match)
     return service.update_record(principal, name, payload.values, payload.values, payload.comment)
 
 
@@ -244,7 +283,9 @@ def delete_record(
     payload: RecordWrite,
     principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    if_match: Annotated[str | None, Header()] = None,
 ) -> None:
+    _require_match(service, principal, name, if_match)
     service.delete_record(principal, name, payload.values, payload.comment)
 
 
@@ -253,9 +294,10 @@ async def preview_import(
     name: str,
     principal: Annotated[Principal, Depends(require(Permission.DICT_IMPORT))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
     file: UploadFile = File(...),
 ) -> ImportPreviewOut:
-    content = await file.read()
+    content = await _read_upload(file, settings.max_upload_bytes)
     preview = service.preview_import(principal, name, file.filename or "upload.csv", content)
     return ImportPreviewOut(
         columns=preview.columns,
@@ -270,15 +312,14 @@ async def validate_import(
     name: str,
     principal: Annotated[Principal, Depends(require(Permission.DICT_IMPORT))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
     file: UploadFile = File(...),
     mapping: str = Form(...),
     mode: str = Form("append"),
 ) -> ImportValidationOut:
-    import json
-
-    content = await file.read()
+    content = await _read_upload(file, settings.max_upload_bytes)
     result = service.validate_import(
-        principal, name, file.filename or "upload.csv", content, json.loads(mapping), mode
+        principal, name, file.filename or "upload.csv", content, _parse_mapping(mapping), mode
     )
     return ImportValidationOut(
         valid=result.valid,
@@ -293,20 +334,21 @@ async def commit_import(
     name: str,
     principal: Annotated[Principal, Depends(require(Permission.DICT_IMPORT))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
     file: UploadFile = File(...),
     mapping: str = Form(...),
     mode: str = Form("append"),
     comment: str = Form(""),
+    if_match: Annotated[str | None, Header()] = None,
 ) -> ImportValidationOut:
-    import json
-
-    content = await file.read()
+    _require_match(service, principal, name, if_match)
+    content = await _read_upload(file, settings.max_upload_bytes)
     result = service.commit_import(
         principal,
         name,
         file.filename or "upload.csv",
         content,
-        json.loads(mapping),
+        _parse_mapping(mapping),
         mode,
         comment,
     )
@@ -373,7 +415,9 @@ def rollback(
     payload: RollbackIn,
     principal: Annotated[Principal, Depends(require(Permission.DICT_ROLLBACK))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    if_match: Annotated[str | None, Header()] = None,
 ) -> SnapshotOut:
+    _require_match(service, principal, name, if_match)
     item = service.rollback(principal, name, payload.snapshot_id, payload.comment)
     return SnapshotOut(
         snapshot_id=item.snapshot_id,

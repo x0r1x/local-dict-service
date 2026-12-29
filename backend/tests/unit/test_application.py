@@ -36,11 +36,19 @@ def test_create_crud_and_history() -> None:
     assert page.total == 1
     snapshots = service.list_snapshots(VIEWER, "countries")
     assert snapshots[0].author == "editor"
-    first = snapshots[-1].snapshot_id
+    inserted = snapshots[0].snapshot_id
     service.update_record(USER, "countries", {"code": "RU"}, {"code": "RU", "name": "РФ"}, "update")
-    diff = service.diff_snapshots(USER, "countries", first, snapshots[0].snapshot_id)
-    assert diff.added or diff.changed or True
-    service.rollback(ADMIN, "countries", first, "rollback")
+    current = service.list_snapshots(USER, "countries")[0].snapshot_id
+    diff = service.diff_snapshots(USER, "countries", inserted, current)
+    assert diff.changed
+    assert diff.changed[0]["after"]["name"] == "РФ"
+    restored = service.rollback(ADMIN, "countries", inserted, "rollback")
+    assert restored.author == "admin"
+    assert restored.operation == "rollback"
+    page = service.list_records(
+        VIEWER, "countries", search=None, filters={}, sort_by="code", sort_dir="asc", page=1, page_size=10
+    )
+    assert page.items[0]["name"] == "Россия"
 
 
 def test_viewer_cannot_write() -> None:

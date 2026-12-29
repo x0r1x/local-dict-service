@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:8080,http://localhost:5173"
     log_level: str = "INFO"
     static_dir: str = Field(default="")
+    max_upload_bytes: int = 5_000_000
+    max_import_rows: int = 10_000
+    max_xlsx_uncompressed_bytes: int = 20_000_000
 
     @property
     def warehouse_uri(self) -> str:

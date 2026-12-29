@@ -44,7 +44,11 @@ def create_app(
     )
     register_error_handlers(app)
 
-    files = TabularFileAdapter()
+    files = TabularFileAdapter(
+        max_upload_bytes=settings.max_upload_bytes,
+        max_import_rows=settings.max_import_rows,
+        max_xlsx_uncompressed_bytes=settings.max_xlsx_uncompressed_bytes,
+    )
     if dictionary_service is None:
         store = IcebergDictionaryStore(settings)
         dictionary_service = DictionaryService(
@@ -60,6 +64,31 @@ def create_app(
     app.state.dictionary_service = dictionary_service
     app.state.identity_provider = identity_provider or KeycloakTokenValidator(settings)
     app.include_router(router)
+
+    def custom_openapi() -> dict:
+        if app.openapi_schema:
+            return app.openapi_schema
+        from fastapi.openapi.utils import get_openapi
+
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        problem = {
+            "description": "RFC 9457 problem details",
+            "content": {"application/problem+json": {"schema": {"type": "object"}}},
+        }
+        for path_item in schema.get("paths", {}).values():
+            for operation in path_item.values():
+                if isinstance(operation, dict):
+                    responses = operation.setdefault("responses", {})
+                    responses["422"] = problem
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = custom_openapi  # type: ignore[method-assign]
 
     static_dir = Path(settings.static_dir) if settings.static_dir else None
     if static_dir and static_dir.exists():

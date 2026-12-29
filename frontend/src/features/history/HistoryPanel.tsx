@@ -26,6 +26,15 @@ export function HistoryPanel({
     load().catch((err: Error) => setError(err.message));
   }, [name]);
 
+  const current = snapshots.find((item) => item.is_current);
+  const ancestors = new Set<number>();
+  let cursor = current?.parent_id ?? null;
+  const byId = new Map(snapshots.map((item) => [item.snapshot_id, item]));
+  while (cursor != null) {
+    ancestors.add(cursor);
+    cursor = byId.get(cursor)?.parent_id ?? null;
+  }
+
   return (
     <div className="stack">
       {error && <div className="error">{error}</div>}
@@ -42,8 +51,13 @@ export function HistoryPanel({
               <td>{item.comment || item.operation}</td>
               <td className="row">
                 <button className="btn secondary" onClick={() => onTravel(item.snapshot_id)}>Открыть</button>
-                {can(me.permissions, "dict.rollback") && !item.is_current && (
-                  <button className="btn" onClick={() => api.rollback(name, item.snapshot_id, "откат").then(load)}>Откатить</button>
+                {can(me.permissions, "dict.rollback") && ancestors.has(item.snapshot_id) && (
+                  <button
+                    className="btn"
+                    onClick={() => api.rollback(name, item.snapshot_id, "откат").then(load).catch((err: Error) => setError(err.message))}
+                  >
+                    Откатить
+                  </button>
                 )}
               </td>
             </tr>

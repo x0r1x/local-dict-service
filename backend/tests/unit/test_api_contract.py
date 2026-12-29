@@ -60,9 +60,10 @@ def test_service_account_can_write_records() -> None:
         },
     )
     assert created.status_code == 201
+    etag = client.get("/api/v1/dictionaries/countries", headers=headers).headers["etag"]
     bulk = client.post(
         "/api/v1/dictionaries/countries/records/bulk",
-        headers={"Authorization": "Bearer etl-token"},
+        headers={"Authorization": "Bearer etl-token", "If-Match": etag},
         json={"items": [{"code": "RU", "name": "Россия"}], "comment": "etl"},
     )
     assert bulk.status_code == 200

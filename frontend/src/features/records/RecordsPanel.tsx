@@ -85,7 +85,7 @@ export function RecordsPanel({
               {writable && (
                 <td className="row">
                   <button className="btn secondary" onClick={() => setDraft(Object.fromEntries(dictionary.fields.map((field) => [field.name, String(row[field.name] ?? "")])))}>Изменить</button>
-                  <button className="btn danger" onClick={() => api.deleteRecord(dictionary.name, row, "удаление").then(load)}>Удалить</button>
+                  <button className="btn danger" onClick={() => api.deleteRecord(dictionary.name, row, "удаление").then(load).catch((err: Error) => setError(err.message))}>Удалить</button>
                 </td>
               )}
             </tr>
@@ -108,8 +108,8 @@ export function RecordsPanel({
             ))}
           </div>
           <div className="row">
-            <button className="btn" onClick={() => api.insertRecord(dictionary.name, draft, "добавление").then(() => { setDraft({}); return load(); })}>Добавить</button>
-            <button className="btn secondary" onClick={() => api.updateRecord(dictionary.name, draft, "изменение").then(load)}>Сохранить изменения</button>
+            <button className="btn" onClick={() => api.insertRecord(dictionary.name, draft, "добавление").then(() => { setDraft({}); return load(); }).catch((err: Error) => setError(err.message))}>Добавить</button>
+            <button className="btn secondary" onClick={() => api.updateRecord(dictionary.name, draft, "изменение").then(load).catch((err: Error) => setError(err.message))}>Сохранить изменения</button>
           </div>
         </div>
       )}

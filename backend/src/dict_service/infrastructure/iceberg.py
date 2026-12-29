@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
@@ -7,7 +9,13 @@ import boto3
 import pyarrow as pa
 from botocore.client import Config
 from pyiceberg.catalog import Catalog, load_catalog
-from pyiceberg.exceptions import NamespaceAlreadyExistsError, NoSuchTableError, TableAlreadyExistsError
+from pyiceberg.exceptions import (
+    CommitFailedException,
+    NamespaceAlreadyExistsError,
+    NoSuchTableError,
+    TableAlreadyExistsError,
+)
+from pyiceberg.expressions import And, BooleanExpression, EqualTo
 from pyiceberg.schema import Schema
 from pyiceberg.types import (
     BooleanType,
@@ -61,6 +69,8 @@ REVERSE_TYPE = {
     "TimestampType": FieldType.TIMESTAMP,
 }
 
+UNIQUE_PROP = "dict.unique-fields"
+
 
 def _ensure_bucket(settings: Settings) -> None:
     client = boto3.client(
@@ -76,9 +86,48 @@ def _ensure_bucket(settings: Settings) -> None:
         client.create_bucket(Bucket=settings.s3_bucket)
 
 
+def _summary_map(snapshot: Any) -> dict[str, str]:
+    raw_summary = snapshot.summary
+    if raw_summary is not None and hasattr(raw_summary, "model_dump"):
+        summary = raw_summary.model_dump()
+    else:
+        summary = dict(raw_summary or {})
+    additional = getattr(raw_summary, "_additional_properties", {}) if raw_summary is not None else {}
+    merged = {**summary, **additional}
+    return {str(key): str(value) for key, value in merged.items() if value is not None}
+
+
+def _unique_names(fields: list[FieldSchema]) -> list[str]:
+    return sorted(field.name for field in fields if field.unique and not field.primary_key)
+
+
+def _key_filter(dictionary: Dictionary, key: dict[str, Any]) -> BooleanExpression:
+    predicates: list[BooleanExpression] = []
+    for field in dictionary.fields:
+        if not field.primary_key:
+            continue
+        value = key.get(field.name)
+        if value is None:
+            raise ValidationError(f"Не задан ключ {field.name}")
+        predicates.append(EqualTo(term=field.name, value=value))  # type: ignore[arg-type]
+    if not predicates:
+        raise ValidationError("У справочника нет первичного ключа")
+    if len(predicates) == 1:
+        return predicates[0]
+    return And(*predicates)
+
+
+def _aware(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 class IcebergDictionaryStore:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        self._locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
         patch_hive_client()
         _ensure_bucket(settings)
         self._catalog: Catalog = load_catalog(
@@ -98,6 +147,10 @@ class IcebergDictionaryStore:
         except NamespaceAlreadyExistsError:
             pass
 
+    def _lock(self, name: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._locks.setdefault(name, threading.Lock())
+
     def _ident(self, name: str) -> str:
         return f"{self._settings.dict_namespace}.{name}"
 
@@ -107,15 +160,45 @@ class IcebergDictionaryStore:
         except NoSuchTableError as exc:
             raise NotFoundError(f"Справочник {name} не найден") from exc
 
+    def _write(self, action):
+        try:
+            return action()
+        except CommitFailedException as exc:
+            raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+
+    def _unique_from_props(self, table) -> set[str]:
+        raw = table.metadata.properties.get(UNIQUE_PROP, "[]")
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return set()
+        if not isinstance(parsed, list):
+            return set()
+        return {str(item) for item in parsed}
+
+    def _record_count(self, table) -> int | None:
+        current = table.current_snapshot()
+        if current is None:
+            return 0
+        summary = _summary_map(current)
+        raw = summary.get("total-records") or summary.get("total_records")
+        if raw is None:
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            return None
+
     def _to_dictionary(self, name: str, table) -> Dictionary:
         identifier_ids = set(table.schema().identifier_field_ids or [])
+        unique_names = self._unique_from_props(table)
         fields = [
             FieldSchema(
                 name=field.name,
                 type=REVERSE_TYPE.get(type(field.field_type).__name__, FieldType.STRING),
                 required=field.required,
                 primary_key=field.field_id in identifier_ids,
-                unique=field.field_id in identifier_ids,
+                unique=field.field_id in identifier_ids or field.name in unique_names,
                 description=field.doc or "",
                 field_id=field.field_id,
             )
@@ -123,11 +206,6 @@ class IcebergDictionaryStore:
         ]
         props = table.metadata.properties
         current = table.current_snapshot()
-        count = None
-        try:
-            count = table.scan().to_arrow().num_rows
-        except Exception:
-            count = None
         return Dictionary(
             name=name,
             title=props.get("dict.title", name),
@@ -135,7 +213,7 @@ class IcebergDictionaryStore:
             fields=fields,
             location=table.location(),
             current_snapshot_id=current.snapshot_id if current else None,
-            record_count=count,
+            record_count=self._record_count(table),
         )
 
     def _schema(self, fields: list[FieldSchema]) -> Schema:
@@ -167,6 +245,14 @@ class IcebergDictionaryStore:
     def _props(self, author: str, comment: str, operation: str) -> dict[str, str]:
         return {"author": author, "comment": comment, "dict.operation": operation}
 
+    def _table_properties(self, dictionary: Dictionary) -> dict[str, str]:
+        return {
+            "dict.title": dictionary.title,
+            "dict.description": dictionary.description,
+            UNIQUE_PROP: json.dumps(_unique_names(dictionary.fields)),
+            "format-version": "2",
+        }
+
     def list_dictionaries(self) -> list[Dictionary]:
         result = []
         for ident in self._catalog.list_tables(self._settings.dict_namespace):
@@ -184,21 +270,56 @@ class IcebergDictionaryStore:
                 self._ident(dictionary.name),
                 schema=self._schema(dictionary.fields),
                 location=location,
-                properties={
-                    "dict.title": dictionary.title,
-                    "dict.description": dictionary.description,
-                    "format-version": "2",
-                },
+                properties=self._table_properties(dictionary),
             )
         except TableAlreadyExistsError as exc:
             raise ConflictError(f"Справочник {dictionary.name} уже существует") from exc
         empty = self._arrow(dictionary, [])
-        table.append(empty, snapshot_properties=self._props(author, comment, "create"))
+        self._write(lambda: table.append(empty, snapshot_properties=self._props(author, comment, "create")))
         return self.get_dictionary(dictionary.name)
 
+    def _purge_location(self, location: str) -> None:
+        # PyIceberg 0.12.0 HiveCatalog.purge_table is not implemented, so drop metadata and delete the table prefix.
+        without_scheme = location.split("://", 1)[-1]
+        bucket, _, prefix = without_scheme.partition("/")
+        prefix = prefix.rstrip("/") + "/"
+        client = boto3.client(
+            "s3",
+            endpoint_url=self._settings.s3_endpoint,
+            aws_access_key_id=self._settings.s3_access_key,
+            aws_secret_access_key=self._settings.s3_secret_key,
+            region_name=self._settings.s3_region,
+            config=Config(s3={"addressing_style": "path"}),
+        )
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+            objects = [{"Key": item["Key"]} for item in page.get("Contents", [])]
+            if objects:
+                client.delete_objects(Bucket=bucket, Delete={"Objects": objects})
+
     def delete_dictionary(self, name: str) -> None:
-        self._load(name)
+        table = self._load(name)
+        location = table.location()
         self._catalog.drop_table(self._ident(name))
+        self._purge_location(location)
+
+    def _schema_matches(self, actual: list[FieldSchema], expected: list[FieldSchema]) -> bool:
+        if len(actual) != len(expected):
+            return False
+        actual_by_name = {field.name: field for field in actual}
+        for field in expected:
+            current = actual_by_name.get(field.name)
+            if current is None:
+                return False
+            if (
+                current.type != field.type
+                or current.required != field.required
+                or current.primary_key != field.primary_key
+                or current.unique != field.unique
+                or current.description != field.description
+            ):
+                return False
+        return True
 
     def update_schema(
         self,
@@ -210,46 +331,107 @@ class IcebergDictionaryStore:
         author: str,
         comment: str,
     ) -> Dictionary:
-        table = self._load(name)
-        current = {field.field_id: field for field in table.schema().fields}
-        current_by_name = {field.name: field for field in table.schema().fields}
-        with table.update_schema() as update:
-            for field in fields:
-                previous = current.get(field.field_id) if field.field_id else current_by_name.get(field.name)
-                if previous is None:
-                    update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
-                    continue
-                if previous.name != field.name:
-                    update.rename_column(previous.name, field.name)
-                if (previous.doc or "") != (field.description or ""):
-                    update.update_column(field.name, doc=field.description or "")
-                previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
-                if previous_type and previous_type != field.type:
-                    update.update_column(field.name, field_type=TYPE_MAP[field.type]())
-        table = self._load(name)
-        with table.transaction() as txn:
-            if title is not None:
-                txn.set_properties({"dict.title": title})
-            if description is not None:
-                txn.set_properties({"dict.description": description})
-        # Schema commits do not always create a data snapshot; record an empty append for audit.
-        table = self._load(name)
-        dictionary = self._to_dictionary(name, table)
-        table.append(self._arrow(dictionary, []), snapshot_properties=self._props(author, comment, "schema"))
-        return self.get_dictionary(name)
+        with self._lock(name):
+            table = self._load(name)
+            current_fields = list(table.schema().fields)
+            current_by_id = {field.field_id: field for field in current_fields}
+            current_by_name = {field.name: field for field in current_fields}
 
-    def _rows(self, name: str, snapshot_id: int | None = None, as_of: datetime | None = None) -> list[dict[str, Any]]:
+            def previous_field(field: FieldSchema):
+                if field.field_id is not None and field.field_id in current_by_id:
+                    return current_by_id[field.field_id]
+                return current_by_name.get(field.name)
+
+            with table.update_schema(allow_incompatible_changes=True) as update:
+                for field in fields:
+                    previous = previous_field(field)
+                    if previous is None:
+                        update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
+                        continue
+                    if previous.name != field.name:
+                        update.rename_column(previous.name, field.name)
+                    if (previous.doc or "") != (field.description or ""):
+                        update.update_column(field.name, doc=field.description or "")
+                    previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
+                    if previous_type and previous_type != field.type:
+                        update.update_column(field.name, field_type=TYPE_MAP[field.type]())
+                    if previous.required and not field.required:
+                        update.make_column_optional(field.name)
+
+            table = self._load(name)
+            current_pk = [field.name for field in self._to_dictionary(name, table).fields if field.primary_key]
+            requested_pk = [field.name for field in fields if field.primary_key]
+            if current_pk != requested_pk:
+                rows = self._rows(name)
+                keys = [tuple(row.get(field_name) for field_name in requested_pk) for row in rows]
+                if any(any(part is None for part in key) for key in keys) or len(keys) != len(set(keys)):
+                    raise ValidationError("Новый первичный ключ должен быть заполнен и уникален в текущих данных")
+                with table.update_schema() as update:
+                    update.set_identifier_fields(*requested_pk)
+
+            matched_ids: set[int] = set()
+            for field in fields:
+                previous = previous_field(field)
+                if previous is not None:
+                    matched_ids.add(previous.field_id)
+            table = self._load(name)
+            live = {field.field_id: field.name for field in table.schema().fields}
+            to_delete = [live[field_id] for field_id in current_by_id if field_id not in matched_ids and field_id in live]
+            if to_delete:
+                with table.update_schema(allow_incompatible_changes=True) as update:
+                    for column in to_delete:
+                        update.delete_column(column)
+
+            table = self._load(name)
+            dictionary = self._to_dictionary(name, table)
+            props = {UNIQUE_PROP: json.dumps(_unique_names(fields))}
+            if title is not None:
+                props["dict.title"] = title
+            if description is not None:
+                props["dict.description"] = description
+            with table.transaction() as txn:
+                txn.set_properties(props)
+            table = self._load(name)
+            dictionary = self._to_dictionary(name, table)
+            self._write(
+                lambda: table.append(
+                    self._arrow(dictionary, []),
+                    snapshot_properties=self._props(author, comment, "schema"),
+                )
+            )
+            committed = self.get_dictionary(name)
+            if not self._schema_matches(committed.fields, fields):
+                raise ValidationError(
+                    "Схема после commit не совпала с запрошенной",
+                    details={
+                        "requested": [field.name for field in fields],
+                        "actual": [field.name for field in committed.fields],
+                    },
+                )
+            return committed
+
+    def _rows(
+        self,
+        name: str,
+        snapshot_id: int | None = None,
+        as_of: datetime | None = None,
+        row_filter: BooleanExpression | None = None,
+    ) -> list[dict[str, Any]]:
         table = self._load(name)
         resolved = snapshot_id
         if as_of is not None and resolved is None:
-            snapshot = table.snapshot_as_of_timestamp(int(as_of.timestamp() * 1000))
+            snapshot = table.snapshot_as_of_timestamp(int(_aware(as_of).timestamp() * 1000))
             if snapshot is None:
                 return []
             resolved = snapshot.snapshot_id
-        arrow = table.scan(snapshot_id=resolved).to_arrow() if resolved else table.scan().to_arrow()
-        rows = arrow.to_pylist()
+        scan_kwargs: dict[str, Any] = {}
+        if resolved:
+            scan_kwargs["snapshot_id"] = resolved
+        if row_filter is not None:
+            scan_kwargs["row_filter"] = row_filter
+        arrow = table.scan(**scan_kwargs).to_arrow()
         cleaned = []
-        for row in rows:
+        for row in arrow.to_pylist():
             item = {}
             for key, value in row.items():
                 if isinstance(value, datetime):
@@ -258,6 +440,20 @@ class IcebergDictionaryStore:
                     item[key] = value
             cleaned.append(item)
         return cleaned
+
+    def _pushdown_filter(self, dictionary: Dictionary, filters: dict[str, str]) -> BooleanExpression | None:
+        predicates: list[BooleanExpression] = []
+        by_name = {field.name: field for field in dictionary.fields}
+        for field_name, expected in filters.items():
+            field = by_name.get(field_name)
+            if field is None or field.type != FieldType.STRING or expected == "":
+                continue
+            predicates.append(EqualTo(term=field_name, value=expected))  # type: ignore[arg-type]
+        if not predicates:
+            return None
+        if len(predicates) == 1:
+            return predicates[0]
+        return And(*predicates)
 
     def list_records(
         self,
@@ -273,7 +469,12 @@ class IcebergDictionaryStore:
         as_of: datetime | None = None,
     ) -> RecordPage:
         dictionary = self.get_dictionary(name)
-        rows = self._rows(name, snapshot_id=snapshot_id, as_of=as_of)
+        rows = self._rows(
+            name,
+            snapshot_id=snapshot_id,
+            as_of=as_of,
+            row_filter=self._pushdown_filter(dictionary, filters),
+        )
         return apply_query(
             dictionary,
             rows,
@@ -295,11 +496,33 @@ class IcebergDictionaryStore:
         self._load(name)
         return self._rows(name, snapshot_id=snapshot_id, as_of=as_of)
 
+    def get_record(self, name: str, key: dict[str, Any]) -> dict[str, Any]:
+        dictionary = self.get_dictionary(name)
+        rows = self._rows(name, row_filter=_key_filter(dictionary, key))
+        if not rows:
+            raise NotFoundError("Запись не найдена")
+        return rows[0]
+
+    def _assert_single_key(self, name: str, dictionary: Dictionary, key: dict[str, Any]) -> None:
+        rows = self._rows(name, row_filter=_key_filter(dictionary, key))
+        if len(rows) != 1:
+            raise ConflictError("Первичный ключ перестал быть уникальным после записи")
+
     def insert_record(self, name: str, record: dict[str, Any], *, author: str, comment: str) -> dict[str, Any]:
-        table = self._load(name)
-        dictionary = self._to_dictionary(name, table)
-        table.append(self._arrow(dictionary, [record]), snapshot_properties=self._props(author, comment, "append"))
-        return record
+        with self._lock(name):
+            table = self._load(name)
+            dictionary = self._to_dictionary(name, table)
+            key = {field.name: record.get(field.name) for field in dictionary.fields if field.primary_key}
+            if self._rows(name, row_filter=_key_filter(dictionary, key)):
+                raise ConflictError("Запись с таким первичным ключом уже существует")
+            self._write(
+                lambda: table.upsert(
+                    self._arrow(dictionary, [record]),
+                    snapshot_properties=self._props(author, comment, "append"),
+                )
+            )
+            self._assert_single_key(name, dictionary, key)
+            return record
 
     def update_record(
         self,
@@ -310,40 +533,53 @@ class IcebergDictionaryStore:
         author: str,
         comment: str,
     ) -> dict[str, Any]:
-        table = self._load(name)
-        dictionary = self._to_dictionary(name, table)
-        table.upsert(
-            self._arrow(dictionary, [record]),
-            snapshot_properties=self._props(author, comment, "overwrite"),
-        )
-        return record
+        with self._lock(name):
+            table = self._load(name)
+            dictionary = self._to_dictionary(name, table)
+            if not self._rows(name, row_filter=_key_filter(dictionary, key)):
+                raise NotFoundError("Запись не найдена")
+            self._write(
+                lambda: table.upsert(
+                    self._arrow(dictionary, [record]),
+                    snapshot_properties=self._props(author, comment, "overwrite"),
+                )
+            )
+            return record
 
     def delete_record(self, name: str, key: dict[str, Any], *, author: str, comment: str) -> None:
-        table = self._load(name)
-        dictionary = self._to_dictionary(name, table)
-        clauses = []
-        for field in dictionary.fields:
-            if field.primary_key:
-                value = key.get(field.name)
-                if value is None:
-                    raise ValidationError(f"Не задан ключ {field.name}")
-                if field.type == FieldType.STRING:
-                    clauses.append(f"{field.name} == '{value}'")
-                else:
-                    clauses.append(f"{field.name} == {value}")
-        table.delete(" and ".join(clauses), snapshot_properties=self._props(author, comment, "delete"))
+        with self._lock(name):
+            table = self._load(name)
+            dictionary = self._to_dictionary(name, table)
+            predicate = _key_filter(dictionary, key)
+            if not self._rows(name, row_filter=predicate):
+                raise NotFoundError("Запись не найдена")
+            self._write(lambda: table.delete(predicate, snapshot_properties=self._props(author, comment, "delete")))
+            if self._rows(name, row_filter=predicate):
+                raise ConflictError("Запись не была удалена")
 
     def replace_records(self, name: str, records: list[dict[str, Any]], *, author: str, comment: str) -> int:
-        table = self._load(name)
-        dictionary = self._to_dictionary(name, table)
-        table.overwrite(self._arrow(dictionary, records), snapshot_properties=self._props(author, comment, "overwrite"))
-        return len(records)
+        with self._lock(name):
+            table = self._load(name)
+            dictionary = self._to_dictionary(name, table)
+            self._write(
+                lambda: table.overwrite(
+                    self._arrow(dictionary, records),
+                    snapshot_properties=self._props(author, comment, "overwrite"),
+                )
+            )
+            return len(records)
 
     def append_records(self, name: str, records: list[dict[str, Any]], *, author: str, comment: str) -> int:
-        table = self._load(name)
-        dictionary = self._to_dictionary(name, table)
-        table.append(self._arrow(dictionary, records), snapshot_properties=self._props(author, comment, "append"))
-        return len(records)
+        with self._lock(name):
+            table = self._load(name)
+            dictionary = self._to_dictionary(name, table)
+            self._write(
+                lambda: table.append(
+                    self._arrow(dictionary, records),
+                    snapshot_properties=self._props(author, comment, "append"),
+                )
+            )
+            return len(records)
 
     def list_snapshots(self, name: str) -> list[SnapshotInfo]:
         table = self._load(name)
@@ -351,21 +587,17 @@ class IcebergDictionaryStore:
         current_id = current.snapshot_id if current else None
         result = []
         for snapshot in reversed(table.snapshots()):
-            raw_summary = snapshot.summary
-            if raw_summary is not None and hasattr(raw_summary, "model_dump"):
-                summary = raw_summary.model_dump()
-            else:
-                summary = dict(raw_summary or {})
-            additional = getattr(raw_summary, "_additional_properties", {}) if raw_summary is not None else {}
+            summary = _summary_map(snapshot)
+            operation = summary.get("dict.operation") or summary.get("operation") or ""
             result.append(
                 SnapshotInfo(
                     snapshot_id=snapshot.snapshot_id,
                     parent_id=snapshot.parent_snapshot_id,
                     timestamp=datetime.fromtimestamp(snapshot.timestamp_ms / 1000, tz=UTC),
-                    operation=str(getattr(raw_summary, "operation", "") or additional.get("dict.operation") or ""),
-                    author=str(additional.get("author") or summary.get("author") or ""),
-                    comment=str(additional.get("comment") or summary.get("comment") or ""),
-                    summary={str(k): str(v) for k, v in {**summary, **additional}.items()},
+                    operation=str(operation),
+                    author=str(summary.get("author") or ""),
+                    comment=str(summary.get("comment") or ""),
+                    summary=summary,
                     is_current=snapshot.snapshot_id == current_id,
                 )
             )
@@ -395,11 +627,45 @@ class IcebergDictionaryStore:
             key_fields=key_fields,
         )
 
+    def _is_ancestor(self, table, snapshot_id: int) -> bool:
+        current = table.current_snapshot()
+        if current is None:
+            return False
+        seen: set[int] = set()
+        snapshot = current
+        while snapshot is not None:
+            if snapshot.snapshot_id == snapshot_id:
+                return True
+            if snapshot.snapshot_id in seen or snapshot.parent_snapshot_id is None:
+                return False
+            seen.add(snapshot.snapshot_id)
+            snapshot = table.snapshot_by_id(snapshot.parent_snapshot_id)
+        return False
+
     def rollback(self, name: str, snapshot_id: int, *, author: str, comment: str) -> SnapshotInfo:
-        table = self._load(name)
-        table.manage_snapshots().rollback_to_snapshot(snapshot_id).commit()
-        snapshots = self.list_snapshots(name)
-        current = next(item for item in snapshots if item.is_current)
-        current.author = author
-        current.comment = comment
-        return current
+        with self._lock(name):
+            table = self._load(name)
+            if table.snapshot_by_id(snapshot_id) is None:
+                raise NotFoundError("Снимок не найден")
+            current = table.current_snapshot()
+            if current is not None and current.snapshot_id == snapshot_id:
+                raise ConflictError("Нельзя откатиться к текущему снимку")
+            if not self._is_ancestor(table, snapshot_id):
+                raise ConflictError("Откат возможен только к предку текущего снимка")
+            try:
+                table.manage_snapshots().rollback_to_snapshot(snapshot_id).commit()
+            except ValueError as exc:
+                raise ConflictError(str(exc)) from exc
+            except CommitFailedException as exc:
+                raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+            table = self._load(name)
+            dictionary = self._to_dictionary(name, table)
+            restored = self._rows(name)
+            # rollback_to_snapshot only moves the current pointer; write an auditable snapshot.
+            self._write(
+                lambda: table.overwrite(
+                    self._arrow(dictionary, restored),
+                    snapshot_properties=self._props(author, comment or f"rollback to {snapshot_id}", "rollback"),
+                )
+            )
+            return self.list_snapshots(name)[0]

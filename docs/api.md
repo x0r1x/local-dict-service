@@ -6,13 +6,7 @@
 
 ## Аутентификация
 
-Пользовательский токен (password grant только для примеров; UI использует Authorization Code + PKCE):
-
-```bash
-TOKEN=$(curl -s -X POST "$KEYCLOAK/realms/dictionaries/protocol/openid-connect/token" \
-  -d grant_type=password -d client_id=dict-ui -d username=admin -d password=admin \
-  | jq -r .access_token)
-```
+UI входит через Authorization Code + PKCE. У публичного клиента `dict-ui` отключён Direct Access Grants, поэтому password grant для примеров не используется.
 
 Машинный доступ (client credentials):
 
@@ -35,8 +29,10 @@ curl -H "Authorization: Bearer $TOKEN" \
 curl -H "Authorization: Bearer $TOKEN" \
   "http://localhost:8080/api/v1/dictionaries/countries/records?snapshot_id=123"
 
+ETAG=$(curl -sI -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/dictionaries/countries | awk -F': ' 'tolower($1)=="etag"{print $2}' | tr -d '\r')
+
 curl -X POST http://localhost:8080/api/v1/dictionaries/countries/records/bulk \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "If-Match: $ETAG" \
   -d '{"items":[{"code":"UZ","name":"Узбекистан","iso3":"UZB"}],"comment":"etl"}'
 ```
 
@@ -62,6 +58,8 @@ rows = httpx.get(
 print(rows["total"])
 ```
 
-Пагинация: `page`, `page_size`. Фильтр: `filter_field`, `filter_value`. Сортировка: `sort_by`, `sort_dir`. Time travel: `snapshot_id` или `as_of`.
+Пагинация: `page`, `page_size`. Фильтр: `filter_field`, `filter_value`. Сортировка: `sort_by`, `sort_dir` (`asc` или `desc`). Time travel: `snapshot_id` или `as_of`. Одна запись: `GET /dictionaries/{name}/records/lookup?code=RU`.
 
-Для схемы поддерживается `If-Match` с ETag текущего снимка.
+Мутации записей, схемы, импорта, отката и удаления таблицы требуют заголовок `If-Match` с ETag текущего снимка. Нет заголовка — `428`, несовпадение — `412`. Создание записи возвращает `201`.
+
+Ошибки валидации FastAPI тоже отдаются как `application/problem+json`. Загрузка импорта ограничена размером файла и числом строк. Экспорт экранирует значения, начинающиеся с `=`, `+`, `-`, `@`.

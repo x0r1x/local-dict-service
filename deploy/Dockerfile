@@ -3,7 +3,7 @@
 FROM node:22.14.0-bookworm-slim AS frontend
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm install
+RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 

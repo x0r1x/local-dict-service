@@ -8,7 +8,7 @@ from dict_service.application.ports import (
     QueryEngine,
     SnapshotHistory,
 )
-from dict_service.domain.errors import ForbiddenError, ValidationError
+from dict_service.domain.errors import ForbiddenError, NotFoundError, ValidationError
 from dict_service.domain.models import (
     Dictionary,
     FieldSchema,
@@ -23,6 +23,7 @@ from dict_service.domain.permissions import Permission, has_permission
 from dict_service.domain.validation import (
     assert_unique,
     record_key,
+    validate_key,
     validate_record,
     validate_schema,
     validate_schema_evolution,
@@ -51,8 +52,11 @@ class DictionaryService:
         if not has_permission(principal.role, permission):
             raise ForbiddenError("Недостаточно прав")
 
-    def _refresh(self, name: str) -> None:
-        self._query_engine.refresh_table(self._namespace, name)
+    def ping(self) -> None:
+        self._repository.list_dictionaries()
+
+    def _refresh(self, name: str, *, invalidate: bool = False) -> None:
+        self._query_engine.refresh_table(self._namespace, name, invalidate=invalidate)
 
     def list_dictionaries(self, principal: Principal) -> list[Dictionary]:
         self._ensure(principal, Permission.DICT_LIST)
@@ -82,13 +86,13 @@ class DictionaryService:
         created = self._repository.create_dictionary(
             dictionary, author=principal.username, comment=comment or "create table"
         )
-        self._refresh(created.name)
+        self._refresh(created.name, invalidate=True)
         return created
 
     def delete_dictionary(self, principal: Principal, name: str) -> None:
         self._ensure(principal, Permission.DICT_DELETE)
         self._repository.delete_dictionary(name)
-        self._refresh(name)
+        self._refresh(name, invalidate=True)
 
     def update_schema(
         self,
@@ -112,7 +116,7 @@ class DictionaryService:
             author=principal.username,
             comment=comment or "schema evolution",
         )
-        self._refresh(name)
+        self._refresh(name, invalidate=True)
         return updated
 
     def list_records(
@@ -131,6 +135,15 @@ class DictionaryService:
     ) -> RecordPage:
         permission = Permission.DICT_HISTORY if snapshot_id or as_of else Permission.DICT_READ
         self._ensure(principal, permission)
+        if sort_dir not in {"asc", "desc"}:
+            raise ValidationError("sort_dir должен быть asc или desc")
+        dictionary = self._repository.get_dictionary(name)
+        known = {field.name for field in dictionary.fields}
+        unknown = [field for field in filters if field not in known]
+        if unknown:
+            raise ValidationError("Неизвестное поле фильтра", details={"fields": unknown})
+        if sort_by and sort_by not in known:
+            raise ValidationError(f"Неизвестное поле сортировки {sort_by}")
         return self._repository.list_records(
             name,
             search=search,
@@ -193,23 +206,35 @@ class DictionaryService:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
         dictionary = self._repository.get_dictionary(name)
         current_rows = self._repository.get_all_records(name)
-        key_tuple = record_key(dictionary, key)
+        validated_key = validate_key(dictionary, key)
+        key_tuple = record_key(dictionary, validated_key)
         current = next((row for row in current_rows if record_key(dictionary, row) == key_tuple), None)
         if current is None:
-            raise ValidationError("Запись не найдена")
+            raise NotFoundError("Запись не найдена")
         merged = {**current, **payload}
         record = validate_record(dictionary, merged)
         assert_unique(dictionary, current_rows, record, ignore_key=key_tuple)
         saved = self._repository.update_record(
-            name, key, record, author=principal.username, comment=comment or "update record"
+            name, validated_key, record, author=principal.username, comment=comment or "update record"
         )
         self._refresh(name)
         return saved
 
+    def get_record(self, principal: Principal, name: str, key: dict[str, Any]) -> dict[str, Any]:
+        self._ensure(principal, Permission.DICT_READ)
+        dictionary = self._repository.get_dictionary(name)
+        return self._repository.get_record(name, validate_key(dictionary, key))
+
     def delete_record(self, principal: Principal, name: str, key: dict[str, Any], comment: str) -> None:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
+        dictionary = self._repository.get_dictionary(name)
+        validated = validate_key(dictionary, key)
+        try:
+            self._repository.get_record(name, validated)
+        except NotFoundError:
+            raise
         self._repository.delete_record(
-            name, key, author=principal.username, comment=comment or "delete record"
+            name, validated, author=principal.username, comment=comment or "delete record"
         )
         self._refresh(name)
 

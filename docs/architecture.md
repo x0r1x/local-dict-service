@@ -37,5 +37,7 @@ flowchart LR
   APP --> DOM[Domain]
   APP --> ICE[PyIceberg Hive + MinIO]
   APP --> KC[Keycloak JWKS]
-  APP --> IMP[Impala refresh]
+  APP --> IMP[Impala REFRESH / INVALIDATE]
 ```
+
+Инварианты записи: первичный ключ и unique-поля проверяются сервисом, запись сериализуется на таблицу, конфликт commit Iceberg отдаётся как `409`. Фильтры Iceberg собираются expression-объектами.

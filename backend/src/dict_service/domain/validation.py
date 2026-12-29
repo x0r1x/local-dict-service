@@ -135,9 +135,22 @@ def assert_unique(
             raise ValidationError("Запись с таким первичным ключом уже существует")
 
 
+def validate_key(dictionary: Dictionary, payload: dict[str, Any]) -> dict[str, Any]:
+    key_fields = [field for field in dictionary.fields if field.primary_key]
+    if not key_fields:
+        raise ValidationError("У справочника нет первичного ключа")
+    result: dict[str, Any] = {}
+    for field in key_fields:
+        if field.name not in payload or payload[field.name] in (None, ""):
+            raise ValidationError(f"Не задан ключ {field.name}")
+        result[field.name] = parse_value(field, payload[field.name])
+    return result
+
+
 def validate_schema_evolution(current: list[FieldSchema], updated: list[FieldSchema]) -> None:
     current_by_id = {field.field_id: field for field in current if field.field_id is not None}
     current_by_name = {field.name: field for field in current}
+    matched_ids: set[int] = set()
     for field in updated:
         previous = None
         if field.field_id is not None:
@@ -145,14 +158,23 @@ def validate_schema_evolution(current: list[FieldSchema], updated: list[FieldSch
         if previous is None:
             previous = current_by_name.get(field.name)
         if previous is None:
-            if field.required:
+            if field.required or field.primary_key:
                 raise ValidationError(
-                    f"Новое поле {field.name} должно быть необязательным при безопасной эволюции схемы"
+                    f"Новое поле {field.name} должно быть необязательным и не может сразу стать первичным ключом"
                 )
             continue
+        if previous.field_id is not None:
+            matched_ids.add(previous.field_id)
         if previous.type != field.type and (previous.type, field.type) not in TYPE_PROMOTIONS:
             raise ValidationError(
                 f"Нельзя изменить тип поля {previous.name} с {previous.type} на {field.type}"
             )
         if field.required and not previous.required:
             raise ValidationError(f"Нельзя сделать поле {field.name} обязательным")
+        if field.primary_key and not field.required:
+            raise ValidationError(f"Поле первичного ключа {field.name} должно быть обязательным")
+    if not any(field.primary_key for field in updated):
+        raise ValidationError("Нужно указать хотя бы одно поле первичного ключа")
+    dropped = [field.name for field in current if field.field_id not in matched_ids and field.name not in {item.name for item in updated}]
+    if dropped and len(updated) == 0:
+        raise ValidationError("Схема должна содержать хотя бы одно поле")

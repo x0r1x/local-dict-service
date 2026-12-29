@@ -25,3 +25,15 @@ class ForbiddenError(DomainError):
 
 class UnauthorizedError(DomainError):
     code = "unauthorized"
+
+
+class PreconditionError(DomainError):
+    code = "precondition_failed"
+
+
+class PreconditionRequiredError(DomainError):
+    code = "precondition_required"
+
+
+class QueryEngineError(DomainError):
+    code = "query_engine_error"

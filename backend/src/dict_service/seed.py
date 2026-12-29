@@ -69,10 +69,46 @@ def _ensure_table(
         )
     except ConflictError:
         existing = service.get_dictionary(SEED_PRINCIPAL, name)
+        expected_unique = {field.name for field in fields if field.unique or field.primary_key}
+        actual_unique = {field.name for field in existing.fields if field.unique or field.primary_key}
+        if expected_unique != actual_unique:
+            by_name = {field.name: field for field in existing.fields}
+            repaired = []
+            for field in fields:
+                current = by_name.get(field.name)
+                repaired.append(
+                    FieldSchema(
+                        name=field.name,
+                        type=field.type,
+                        required=field.required,
+                        primary_key=field.primary_key,
+                        unique=field.unique,
+                        description=field.description,
+                        field_id=current.field_id if current else None,
+                    )
+                )
+            service.update_schema(
+                SEED_PRINCIPAL,
+                name,
+                fields=repaired,
+                title=title,
+                description=description,
+                comment="restore unique metadata",
+            )
         if (existing.record_count or 0) > 0:
             return
-    current = {tuple(row.get(field.name) for field in fields if field.primary_key) for row in service._repository.get_all_records(name)}
+    page = service.list_records(
+        SEED_PRINCIPAL,
+        name,
+        search=None,
+        filters={},
+        sort_by=None,
+        sort_dir="asc",
+        page=1,
+        page_size=500,
+    )
+    existing_keys = {tuple(row.get(field.name) for field in fields if field.primary_key) for row in page.items}
     for row in rows:
         key = tuple(row.get(field.name) for field in fields if field.primary_key)
-        if key not in current:
+        if key not in existing_keys:
             service.insert_record(SEED_PRINCIPAL, name, row, "seed")

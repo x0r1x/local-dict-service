@@ -18,9 +18,14 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
         disabled={!file}
         onClick={async () => {
           if (!file) return;
-          const data = await api.previewImport(dictionary.name, file);
-          setPreview(data);
-          setMapping(data.suggested_mapping);
+          try {
+            const data = await api.previewImport(dictionary.name, file);
+            setPreview(data);
+            setMapping(data.suggested_mapping);
+            setError("");
+          } catch (err) {
+            setError((err as Error).message);
+          }
         }}
       >
         Предпросмотр
@@ -49,7 +54,20 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
               <option value="append">Добавить к существующим</option>
               <option value="replace">Полная замена</option>
             </select>
-            <button className="btn secondary" onClick={async () => file && setValidation(await api.validateImport(dictionary.name, file, mapping, mode))}>Проверить</button>
+            <button
+              className="btn secondary"
+              onClick={async () => {
+                if (!file) return;
+                try {
+                  setValidation(await api.validateImport(dictionary.name, file, mapping, mode));
+                  setError("");
+                } catch (err) {
+                  setError((err as Error).message);
+                }
+              }}
+            >
+              Проверить
+            </button>
             <button
               className="btn"
               onClick={async () => {

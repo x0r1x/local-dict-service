@@ -63,6 +63,11 @@ class RecordWrite(BaseModel):
     comment: str = ""
 
 
+class BulkUpsertIn(BaseModel):
+    items: list[dict[str, Any]]
+    comment: str = "bulk upsert"
+
+
 class SnapshotOut(BaseModel):
     snapshot_id: int
     parent_id: int | None

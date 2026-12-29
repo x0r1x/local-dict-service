@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../shared/api/client";
 import type { Dictionary, Me } from "../../shared/api/types";
 import { can } from "../../shared/lib/permissions";
@@ -20,6 +20,12 @@ export function DictionaryDetail({
   const [fields, setFields] = useState(dictionary.fields);
   const [travel, setTravel] = useState<number | null>(null);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    setFields(dictionary.fields);
+    setTravel(null);
+    setError("");
+  }, [dictionary.name, dictionary.current_snapshot_id]);
 
   return (
     <div className="stack">

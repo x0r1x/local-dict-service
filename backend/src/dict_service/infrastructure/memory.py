@@ -129,6 +129,14 @@ class InMemoryDictionaryStore:
             return deepcopy(self.history_rows[name][chosen])
         return deepcopy(self.rows[name])
 
+    def get_record(self, name: str, key: dict[str, Any]) -> dict[str, Any]:
+        dictionary = self.get_dictionary(name)
+        key_tuple = record_key(dictionary, key)
+        for row in self.rows[name]:
+            if record_key(dictionary, row) == key_tuple:
+                return deepcopy(row)
+        raise NotFoundError("Запись не найдена")
+
     def insert_record(self, name: str, record: dict[str, Any], *, author: str, comment: str) -> dict[str, Any]:
         self.get_dictionary(name)
         self.rows[name].append(deepcopy(record))
@@ -216,6 +224,18 @@ class InMemoryDictionaryStore:
         self.get_dictionary(name)
         if snapshot_id not in self.history_rows[name]:
             raise NotFoundError("Снимок не найден")
+        current_id = self.tables[name].current_snapshot_id
+        if current_id == snapshot_id:
+            raise ConflictError("Нельзя откатиться к текущему снимку")
+        ancestors: set[int] = set()
+        cursor = current_id
+        by_id = {item.snapshot_id: item for item in self.snapshots[name]}
+        while cursor is not None:
+            ancestors.add(cursor)
+            parent = by_id[cursor].parent_id if cursor in by_id else None
+            cursor = parent
+        if snapshot_id not in ancestors:
+            raise ConflictError("Откат возможен только к предку текущего снимка")
         self.rows[name] = deepcopy(self.history_rows[name][snapshot_id])
         self._commit(name, author, comment, "rollback")
         return self.list_snapshots(name)[0]
@@ -239,5 +259,5 @@ class InMemoryDictionaryStore:
 
 
 class NoOpQueryEngine:
-    def refresh_table(self, namespace: str, table: str) -> None:
+    def refresh_table(self, namespace: str, table: str, *, invalidate: bool = False) -> None:
         return None

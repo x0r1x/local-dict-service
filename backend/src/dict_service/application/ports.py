@@ -53,6 +53,8 @@ class DictionaryRepository(Protocol):
         as_of: datetime | None = None,
     ) -> list[dict[str, Any]]: ...
 
+    def get_record(self, name: str, key: dict[str, Any]) -> dict[str, Any]: ...
+
     def insert_record(self, name: str, record: dict[str, Any], *, author: str, comment: str) -> dict[str, Any]: ...
 
     def update_record(
@@ -81,7 +83,7 @@ class SnapshotHistory(Protocol):
 
 
 class QueryEngine(Protocol):
-    def refresh_table(self, namespace: str, table: str) -> None: ...
+    def refresh_table(self, namespace: str, table: str, *, invalidate: bool = False) -> None: ...
 
 
 class FileImporter(Protocol):

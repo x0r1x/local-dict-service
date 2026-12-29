@@ -21,6 +21,34 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest tests/unit -q
 
+  integration:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Start MinIO and Hive Metastore
+        working-directory: deploy
+        run: docker compose up -d --build postgres minio minio-init hive-metastore
+      - name: Wait for Hive Metastore
+        working-directory: deploy
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose exec -T hive-metastore bash -c 'echo > /dev/tcp/localhost/9083'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          docker compose logs
+          exit 1
+      - run: uv sync --frozen --group dev --group test
+      - run: RUN_INTEGRATION=1 HIVE_URI=thrift://localhost:9083 S3_ENDPOINT=http://localhost:9000 uv run pytest tests/integration -q
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

@@ -9,19 +9,45 @@ import type {
   Snapshot,
 } from "./types";
 
+const etags = new Map<string, string>();
+
+async function readError(response: Response, fallback: string): Promise<Error> {
+  const payload = await response.json().catch(() => ({ detail: fallback }));
+  return new Error(payload.detail || payload.message || fallback);
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = await getToken();
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(path, { ...init, headers });
+  const etag = response.headers.get("ETag");
+  const dictionaryMatch = path.match(/^\/api\/v1\/dictionaries\/([^/?]+)/);
+  if (etag && dictionaryMatch) {
+    etags.set(decodeURIComponent(dictionaryMatch[1]), etag);
+  }
   if (!response.ok) {
-    const payload = await response.json().catch(() => ({ detail: response.statusText }));
-    throw new Error(payload.detail || payload.message || "Ошибка запроса");
+    throw await readError(response, "Ошибка запроса");
   }
   if (response.status === 204) {
     return undefined as T;
   }
   return (await response.json()) as T;
+}
+
+async function matchHeaders(name: string): Promise<Record<string, string>> {
+  if (!etags.has(name)) {
+    await request<Dictionary>(`/api/v1/dictionaries/${name}`);
+  }
+  const etag = etags.get(name);
+  return etag ? { "If-Match": etag } : {};
+}
+
+async function mutate<T>(name: string, path: string, init: RequestInit): Promise<T> {
+  const headers = { ...(init.headers as Record<string, string> | undefined), ...(await matchHeaders(name)) };
+  const result = await request<T>(path, { ...init, headers });
+  await request<Dictionary>(`/api/v1/dictionaries/${name}`);
+  return result;
 }
 
 export const api = {
@@ -39,9 +65,9 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
-  deleteDictionary: (name: string) => request<void>(`/api/v1/dictionaries/${name}`, { method: "DELETE" }),
+  deleteDictionary: (name: string) => mutate<void>(name, `/api/v1/dictionaries/${name}`, { method: "DELETE" }),
   updateSchema: (name: string, payload: { fields: FieldSchema[]; title?: string; description?: string; comment: string }) =>
-    request<Dictionary>(`/api/v1/dictionaries/${name}/schema`, {
+    mutate<Dictionary>(name, `/api/v1/dictionaries/${name}/schema`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -49,19 +75,19 @@ export const api = {
   listRecords: (name: string, params: URLSearchParams) =>
     request<RecordPage>(`/api/v1/dictionaries/${name}/records?${params.toString()}`),
   insertRecord: (name: string, values: Record<string, unknown>, comment: string) =>
-    request(`/api/v1/dictionaries/${name}/records`, {
+    mutate(name, `/api/v1/dictionaries/${name}/records`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ values, comment }),
     }),
   updateRecord: (name: string, values: Record<string, unknown>, comment: string) =>
-    request(`/api/v1/dictionaries/${name}/records`, {
+    mutate(name, `/api/v1/dictionaries/${name}/records`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ values, comment }),
     }),
   deleteRecord: (name: string, values: Record<string, unknown>, comment: string) =>
-    request<void>(`/api/v1/dictionaries/${name}/records`, {
+    mutate<void>(name, `/api/v1/dictionaries/${name}/records`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ values, comment }),
@@ -75,7 +101,7 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
       body,
     });
-    if (!response.ok) throw new Error("Не удалось разобрать файл");
+    if (!response.ok) throw await readError(response, "Не удалось разобрать файл");
     return (await response.json()) as ImportPreview;
   },
   validateImport: async (name: string, file: File, mapping: Record<string, string>, mode: string) => {
@@ -89,7 +115,7 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
       body,
     });
-    if (!response.ok) throw new Error("Ошибка проверки импорта");
+    if (!response.ok) throw await readError(response, "Ошибка проверки импорта");
     return (await response.json()) as ImportValidation;
   },
   commitImport: async (
@@ -107,13 +133,13 @@ export const api = {
     body.append("comment", comment);
     const response = await fetch(`/api/v1/dictionaries/${name}/import/commit`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...(await matchHeaders(name)) },
       body,
     });
     if (!response.ok) {
-      const payload = await response.json().catch(() => ({ message: "Импорт отклонён" }));
-      throw new Error(payload.message || "Импорт отклонён");
+      throw await readError(response, "Импорт отклонён");
     }
+    await request<Dictionary>(`/api/v1/dictionaries/${name}`);
     return (await response.json()) as ImportValidation;
   },
   exportRecords: async (name: string, fmt: "csv" | "xlsx") => {
@@ -121,7 +147,7 @@ export const api = {
     const response = await fetch(`/api/v1/dictionaries/${name}/export?fmt=${fmt}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!response.ok) throw new Error("Не удалось выгрузить файл");
+    if (!response.ok) throw await readError(response, "Не удалось выгрузить файл");
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -134,7 +160,7 @@ export const api = {
   diff: (name: string, left: number, right: number) =>
     request<DiffResult>(`/api/v1/dictionaries/${name}/diff?left=${left}&right=${right}`),
   rollback: (name: string, snapshot_id: number, comment: string) =>
-    request<Snapshot>(`/api/v1/dictionaries/${name}/rollback`, {
+    mutate<Snapshot>(name, `/api/v1/dictionaries/${name}/rollback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ snapshot_id, comment }),

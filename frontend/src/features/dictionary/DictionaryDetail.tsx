@@ -34,6 +34,10 @@ export function DictionaryDetail({
           <div>
             <h2 style={{ margin: 0 }}>{dictionary.title || dictionary.name}</h2>
             <div className="muted">{dictionary.description || dictionary.name}</div>
+            <div className="row" style={{ marginTop: 8 }}>
+              <span className="badge">{dictionary.historized ? "SCD2" : "SCD1"}</span>
+              <span className="muted">{dictionary.name}</span>
+            </div>
           </div>
           <button
             className="btn danger"

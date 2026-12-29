@@ -26,7 +26,7 @@ export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }
   return (
     <div className="shell">
       <header className="topbar">
-        <div className="brand">Локальные справочники</div>
+        <div className="brand"><span className="brand-mark">С</span>Локальные справочники</div>
         <div className="meta">
           <span>{me.username}</span>
           <span className="badge">{me.role}</span>

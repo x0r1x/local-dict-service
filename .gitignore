@@ -13,6 +13,7 @@ htmlcov/
 # Node
 node_modules/
 frontend/dist/
+frontend/tsconfig.tsbuildinfo
 frontend/.vite/
 
 # Env and local data

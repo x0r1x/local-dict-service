@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from dict_service.application.ports import (
@@ -48,6 +48,7 @@ class DictionaryService:
         importer: FileImporter,
         exporter: FileExporter,
         namespace: str,
+        business_timezone: str = "Europe/Moscow",
     ) -> None:
         self._repository = repository
         self._history = history
@@ -55,6 +56,7 @@ class DictionaryService:
         self._importer = importer
         self._exporter = exporter
         self._namespace = namespace
+        self._business_timezone = business_timezone
 
     def _ensure(self, principal: Principal, permission: Permission) -> None:
         if not has_permission(principal.role, permission):
@@ -159,7 +161,8 @@ class DictionaryService:
         page_size: int,
         snapshot_id: int | None = None,
         as_of: datetime | None = None,
-        as_of_date: datetime | None = None,
+        as_of_date: date | None = None,
+        as_of_dttm: datetime | None = None,
     ) -> RecordPage:
         permission = Permission.DICT_HISTORY if snapshot_id or as_of else Permission.DICT_READ
         self._ensure(principal, permission)
@@ -173,10 +176,14 @@ class DictionaryService:
         if sort_by and sort_by not in known:
             raise ValidationError(f"Неизвестное поле сортировки {sort_by}")
         if snapshot_id is None and as_of is None:
-            strategy = strategy_for(dictionary)
+            if as_of_date is not None and as_of_dttm is not None:
+                raise ValidationError("Укажите либо as_of_date, либо as_of_dttm")
+            strategy = strategy_for(dictionary, self._business_timezone)
             stored = self._repository.get_all_records(name)
             if as_of_date is not None:
-                rows = strategy.read_as_of(dictionary, stored, parse_moment(as_of_date))
+                rows = strategy.read_as_of_date(dictionary, stored, as_of_date)
+            elif as_of_dttm is not None:
+                rows = strategy.read_as_of(dictionary, stored, parse_moment(as_of_dttm))
             else:
                 rows = strategy.read_current(dictionary, stored)
             return apply_query(
@@ -220,7 +227,7 @@ class DictionaryService:
     ) -> int:
         dictionary = self._repository.get_dictionary(name)
         records = [validate_record(self._business_view(dictionary), payload) for payload in rows]
-        plan = strategy_for(dictionary).plan_import(
+        plan = strategy_for(dictionary, self._business_timezone).plan_import(
             dictionary,
             self._repository.get_all_records(name),
             records,
@@ -246,7 +253,7 @@ class DictionaryService:
             dictionary = self._repository.get_dictionary(name)
             record = validate_record(self._business_view(dictionary), payload)
             existing = self._repository.get_all_records(name)
-            plan = strategy_for(dictionary).plan_insert(
+            plan = strategy_for(dictionary, self._business_timezone).plan_insert(
                 dictionary,
                 existing,
                 record,
@@ -275,7 +282,7 @@ class DictionaryService:
             current_rows = self._repository.get_all_records(name)
             validated_key = validate_key(self._business_view(dictionary), key)
             key_tuple = record_key(dictionary, validated_key)
-            strategy = strategy_for(dictionary)
+            strategy = strategy_for(dictionary, self._business_timezone)
             moment = parse_moment(effective_at, default_now=True)
             visible = strategy.read_as_of(dictionary, current_rows, moment)
             current = next((row for row in visible if record_key(dictionary, row) == key_tuple), None)
@@ -301,7 +308,9 @@ class DictionaryService:
         self._ensure(principal, Permission.DICT_READ)
         dictionary = self._repository.get_dictionary(name)
         validated = validate_key(self._business_view(dictionary), key)
-        current = strategy_for(dictionary).read_current(dictionary, self._repository.get_all_records(name))
+        current = strategy_for(dictionary, self._business_timezone).read_current(
+            dictionary, self._repository.get_all_records(name)
+        )
         match = next((row for row in current if record_key(dictionary, row) == record_key(dictionary, validated)), None)
         if match is None:
             raise NotFoundError("Запись не найдена")
@@ -320,7 +329,7 @@ class DictionaryService:
         with self._repository.exclusive_write(name, expected_snapshot_id):
             dictionary = self._repository.get_dictionary(name)
             validated = validate_key(self._business_view(dictionary), key)
-            plan = strategy_for(dictionary).plan_delete(
+            plan = strategy_for(dictionary, self._business_timezone).plan_delete(
                 dictionary,
                 self._repository.get_all_records(name),
                 validated,
@@ -350,7 +359,9 @@ class DictionaryService:
         self._ensure(principal, Permission.DICT_IMPORT)
         rows = self._mapped_rows(name, filename, content, mapping)
         dictionary = self._repository.get_dictionary(name)
-        existing = strategy_for(dictionary).read_current(dictionary, self._repository.get_all_records(name))
+        existing = strategy_for(dictionary, self._business_timezone).read_current(
+            dictionary, self._repository.get_all_records(name)
+        )
         if mode == "replace" and not dictionary.historized:
             existing = []
         errors: list[dict[str, Any]] = []
@@ -396,7 +407,7 @@ class DictionaryService:
         dictionary = self._repository.get_dictionary(name)
         records = [validate_record(self._business_view(dictionary), row) for row in rows]
         with self._repository.exclusive_write(name, expected_snapshot_id):
-            plan = strategy_for(dictionary).plan_import(
+            plan = strategy_for(dictionary, self._business_timezone).plan_import(
                 dictionary,
                 self._repository.get_all_records(name),
                 records,
@@ -412,7 +423,9 @@ class DictionaryService:
     def export_records(self, principal: Principal, name: str, fmt: str) -> tuple[str, bytes]:
         self._ensure(principal, Permission.DICT_EXPORT)
         dictionary = self._repository.get_dictionary(name)
-        rows = strategy_for(dictionary).read_current(dictionary, self._repository.get_all_records(name))
+        rows = strategy_for(dictionary, self._business_timezone).read_current(
+            dictionary, self._repository.get_all_records(name)
+        )
         filename = f"{name}.{fmt}"
         export_fields = business_fields(dictionary) if dictionary.historized else dictionary.fields
         return filename, self._exporter.export(filename, export_fields, rows, fmt)
@@ -441,14 +454,24 @@ class DictionaryService:
         self._refresh(name)
         return snapshot
 
-    def record_history(self, principal: Principal, name: str, key: dict[str, Any]) -> list[dict[str, Any]]:
+    def record_history(
+        self,
+        principal: Principal,
+        name: str,
+        key: dict[str, Any],
+        granularity: str = "version",
+    ) -> list[dict[str, Any]]:
         self._ensure(principal, Permission.DICT_HISTORY)
+        if granularity not in {"version", "day"}:
+            raise ValidationError("granularity должен быть version или day")
         dictionary = self._repository.get_dictionary(name)
         validated = validate_key(self._business_view(dictionary), key)
         key_tuple = record_key(dictionary, validated)
         rows = [row for row in self._repository.get_all_records(name) if record_key(dictionary, row) == key_tuple]
         if dictionary.historized:
             rows.sort(key=lambda row: str(row.get(dictionary.valid_from_column)))
+            if granularity == "day":
+                return strategy_for(dictionary, self._business_timezone).history_by_day(dictionary, rows)
         return rows
 
     def purge_record(self, principal: Principal, name: str, key: dict[str, Any], expected_snapshot_id: int | None = None) -> None:

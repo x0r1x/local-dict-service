@@ -45,7 +45,7 @@ class DictionaryOut(BaseModel):
     description: str
     fields: list[FieldOut]
     location: str | None = None
-    current_snapshot_id: int | None = None
+    current_snapshot_id: str | None = None
     record_count: int | None = None
     historized: bool = False
     valid_from_column: str = "valid_from_dttm"
@@ -78,8 +78,8 @@ class BulkUpsertIn(BaseModel):
 
 
 class SnapshotOut(BaseModel):
-    snapshot_id: int
-    parent_id: int | None
+    snapshot_id: str
+    parent_id: str | None
     timestamp: datetime
     operation: str
     author: str

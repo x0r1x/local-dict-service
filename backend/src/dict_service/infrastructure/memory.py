@@ -201,8 +201,10 @@ class InMemoryDictionaryStore:
                 key = record_key(dictionary, row)
                 if dictionary.historized:
                     stamp = row.get(dictionary.valid_from_column)
+                    if isinstance(stamp, str):
+                        stamp = datetime.fromisoformat(stamp)
                     if isinstance(stamp, datetime):
-                        stamp = stamp.isoformat()
+                        stamp = stamp.isoformat(timespec="microseconds")
                     return (*key, str(stamp))
                 return key
 

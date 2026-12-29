@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date
 
 from dict_service.application.services import DictionaryService
 from dict_service.domain.models import FieldSchema, FieldType, Principal
@@ -42,10 +42,10 @@ def test_scd2_update_backdate_delete_and_as_of() -> None:
     history = service.record_history(ADMIN, "products", {"sku": "A-1"})
     assert len(history) == 2
     assert history[0]["title"] == "Alpha"
-    assert history[0]["valid_to_dttm"] == "2024-02-01T00:00:00"
+    assert history[0]["valid_to_dttm"] == "2024-02-01T00:00:00.000000"
     assert history[0]["is_current"] is False
     assert history[1]["title"] == "Alpha 2"
-    assert history[1]["valid_from_dttm"] == "2024-02-01T00:00:00"
+    assert history[1]["valid_from_dttm"] == "2024-02-01T00:00:00.000000"
     assert history[1]["valid_to_dttm"].startswith("9999-12-31")
     assert history[1]["is_current"] is True
 
@@ -58,7 +58,7 @@ def test_scd2_update_backdate_delete_and_as_of() -> None:
         sort_dir="asc",
         page=1,
         page_size=10,
-        as_of_date=datetime(2024, 1, 15),
+        as_of_date=date(2024, 1, 15),
     )
     assert january.items[0]["title"] == "Alpha"
     current = service.list_records(
@@ -83,12 +83,12 @@ def test_scd2_update_backdate_delete_and_as_of() -> None:
         sort_dir="asc",
         page=1,
         page_size=10,
-        as_of_date=datetime(2024, 2, 1),
+        as_of_date=date(2024, 2, 1),
     )
     assert {row["sku"] for row in before_delete.items} == {"A-1", "B-2"}
     deleted = service.record_history(ADMIN, "products", {"sku": "B-2"})
     assert deleted[0]["deleted_flg"] is True
-    assert deleted[0]["valid_to_dttm"] == "2024-03-01T00:00:00"
+    assert deleted[0]["valid_to_dttm"] == "2024-03-01T00:00:00.000000"
 
 
 def test_scd2_import_closes_missing_keys() -> None:

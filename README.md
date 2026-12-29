@@ -9,7 +9,7 @@ UI и публичный API для ведения справочников на
 - импорт CSV/XLSX с предпросмотром и проверка ошибок, экспорт CSV/XLSX;
 - создание таблиц и безопасная эволюция схемы;
 - история снимков Iceberg, time travel, сравнение версий и откат;
-- бизнес-история записей SCD2 с интервалами действия и датой состояния;
+- бизнес-история записей SCD2 с интервалами действия, срезом на конец дня и точным моментом;
 - роли `admin`, `user`, `viewer` через Keycloak.
 
 ## Архитектура
@@ -44,6 +44,23 @@ docker compose up --build
 
 Администратор Keycloak: `admin` / `admin`.
 
+## Экраны
+
+Снимки интерфейса лежат в [docs/screenshots](docs/screenshots):
+
+- `01_keycloak_login.png` — вход через Keycloak
+- `02_dictionaries_list.png` — список справочников и текущие записи
+- `03_records_search_filter.png` — поиск и фильтр записей
+- `04_record_edit_effective_date.png` — форма записи с датой действия
+- `05_create_dictionary_schema.png` — создание справочника, тип историзации и имена колонок интервала
+- `06_import_preview.png` — предпросмотр импорта
+- `07_import_validation_errors.png` — ошибки проверки импорта
+- `08_record_version_history.png` — версии SCD2 одной записи
+- `09_state_as_of_date.png` — состояние на конец бизнес-дня
+- `10_snapshot_history_diff_rollback.png` — снимки Iceberg, сравнение и откат
+- `11_swagger_ui.png` — Swagger UI
+- `12_viewer_disabled_actions.png` — роль viewer с недоступными действиями
+
 ## Роли
 
 | Действие | admin | user | viewer |
@@ -61,7 +78,8 @@ docker compose up --build
 - `HIVE_URI`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`
 - `KEYCLOAK_URL`, `KEYCLOAK_PUBLIC_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_AUDIENCE`, `KEYCLOAK_ISSUER`
 - `IMPALA_HOST`, `IMPALA_PORT` — необязательный refresh метаданных Impala
-- `SEED_DEMO` — демо-справочники `countries` и `currencies`
+- `SEED_DEMO` — демо-справочники `countries`, `currencies` и историзируемый `products`
+- `BUSINESS_TIMEZONE` — часовой пояс бизнес-даты SCD2, по умолчанию `Europe/Moscow`
 
 Пример: `deploy/.env.example`.
 

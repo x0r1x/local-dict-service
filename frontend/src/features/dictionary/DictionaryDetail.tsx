@@ -18,7 +18,7 @@ export function DictionaryDetail({
 }) {
   const [tab, setTab] = useState<"records" | "schema" | "import" | "history">("records");
   const [fields, setFields] = useState(dictionary.fields);
-  const [travel, setTravel] = useState<number | null>(null);
+  const [travel, setTravel] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -35,19 +35,29 @@ export function DictionaryDetail({
             <h2 style={{ margin: 0 }}>{dictionary.title || dictionary.name}</h2>
             <div className="muted">{dictionary.description || dictionary.name}</div>
           </div>
-          {can(me.permissions, "dict.delete") && (
-            <button className="btn danger" onClick={() => api.deleteDictionary(dictionary.name).then(onChanged)}>Удалить таблицу</button>
-          )}
+          <button
+            className="btn danger"
+            disabled={!can(me.permissions, "dict.delete")}
+            onClick={() => api.deleteDictionary(dictionary.name).then(onChanged)}
+          >
+            Удалить таблицу
+          </button>
         </div>
       </div>
       <div className="tabs">
         <button className={`tab ${tab === "records" ? "active" : ""}`} onClick={() => setTab("records")}>Записи</button>
         <button className={`tab ${tab === "schema" ? "active" : ""}`} onClick={() => setTab("schema")}>Схема</button>
-        {can(me.permissions, "dict.import") && <button className={`tab ${tab === "import" ? "active" : ""}`} onClick={() => setTab("import")}>Импорт</button>}
+        <button
+          className={`tab ${tab === "import" ? "active" : ""}`}
+          disabled={!can(me.permissions, "dict.import")}
+          onClick={() => setTab("import")}
+        >
+          Импорт
+        </button>
         <button className={`tab ${tab === "history" ? "active" : ""}`} onClick={() => setTab("history")}>История</button>
       </div>
       <div className="card">
-        {tab === "records" && <RecordsPanel dictionary={dictionary} me={me} snapshotId={travel} />}
+        {tab === "records" && <RecordsPanel key={dictionary.name} dictionary={dictionary} me={me} snapshotId={travel} />}
         {tab === "schema" && (
           <div className="stack">
             <SchemaEditor fields={fields.filter((field) => !field.system)} onChange={setFields} readOnly={!can(me.permissions, "dict.schema")} />

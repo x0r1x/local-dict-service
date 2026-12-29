@@ -96,8 +96,10 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ values, comment, effective_at: effectiveAt || null }),
     }),
-  recordHistory: (name: string, key: Record<string, string>) =>
-    request<Record<string, unknown>[]>(`/api/v1/dictionaries/${name}/records/history?${new URLSearchParams(key).toString()}`),
+  recordHistory: (name: string, key: Record<string, string>, granularity = "version") =>
+    request<Record<string, unknown>[]>(
+      `/api/v1/dictionaries/${name}/records/history?${new URLSearchParams({ ...key, granularity }).toString()}`,
+    ),
   previewImport: async (name: string, file: File) => {
     const token = await getToken();
     const body = new FormData();
@@ -165,9 +167,9 @@ export const api = {
     URL.revokeObjectURL(url);
   },
   listSnapshots: (name: string) => request<Snapshot[]>(`/api/v1/dictionaries/${name}/snapshots`),
-  diff: (name: string, left: number, right: number) =>
+  diff: (name: string, left: string, right: string) =>
     request<DiffResult>(`/api/v1/dictionaries/${name}/diff?left=${left}&right=${right}`),
-  rollback: (name: string, snapshot_id: number, comment: string) =>
+  rollback: (name: string, snapshot_id: string, comment: string) =>
     mutate<Snapshot>(name, `/api/v1/dictionaries/${name}/rollback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

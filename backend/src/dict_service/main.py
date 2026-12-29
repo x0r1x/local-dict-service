@@ -58,6 +58,7 @@ def create_app(
             importer=files,
             exporter=files,
             namespace=settings.dict_namespace,
+            business_timezone=settings.business_timezone,
         )
         if settings.seed_demo:
             seed_demo(dictionary_service)

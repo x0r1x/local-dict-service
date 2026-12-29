@@ -10,11 +10,11 @@ export function HistoryPanel({
 }: {
   name: string;
   me: Me;
-  onTravel: (snapshotId: number | null) => void;
+  onTravel: (snapshotId: string | null) => void;
 }) {
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
-  const [left, setLeft] = useState<number | "">("");
-  const [right, setRight] = useState<number | "">("");
+  const [left, setLeft] = useState("");
+  const [right, setRight] = useState("");
   const [diff, setDiff] = useState<DiffResult | null>(null);
   const [error, setError] = useState("");
 
@@ -27,7 +27,7 @@ export function HistoryPanel({
   }, [name]);
 
   const current = snapshots.find((item) => item.is_current);
-  const ancestors = new Set<number>();
+  const ancestors = new Set<string>();
   let cursor = current?.parent_id ?? null;
   const byId = new Map(snapshots.map((item) => [item.snapshot_id, item]));
   while (cursor != null) {
@@ -65,21 +65,25 @@ export function HistoryPanel({
         </tbody>
       </table>
       <div className="row">
-        <select value={left} onChange={(e) => setLeft(Number(e.target.value))}>
+        <select value={left} onChange={(e) => setLeft(e.target.value)}>
           <option value="">Версия A</option>
           {snapshots.map((item) => <option key={item.snapshot_id} value={item.snapshot_id}>{item.snapshot_id}</option>)}
         </select>
-        <select value={right} onChange={(e) => setRight(Number(e.target.value))}>
+        <select value={right} onChange={(e) => setRight(e.target.value)}>
           <option value="">Версия B</option>
           {snapshots.map((item) => <option key={item.snapshot_id} value={item.snapshot_id}>{item.snapshot_id}</option>)}
         </select>
-        <button className="btn secondary" disabled={!left || !right} onClick={async () => setDiff(await api.diff(name, Number(left), Number(right)))}>Сравнить</button>
+        <button className="btn secondary" disabled={!left || !right} onClick={async () => setDiff(await api.diff(name, left, right))}>Сравнить</button>
         <button className="btn secondary" onClick={() => onTravel(null)}>Текущая версия</button>
       </div>
       {diff && (
         <div className="card stack">
           <div>Добавлено: {diff.added.length}, удалено: {diff.removed.length}, изменено: {diff.changed.length}</div>
-          <pre>{JSON.stringify(diff, null, 2)}</pre>
+          <div className="diff-grid">
+            <div><strong>Добавлено</strong><pre>{JSON.stringify(diff.added, null, 2)}</pre></div>
+            <div><strong>Удалено</strong><pre>{JSON.stringify(diff.removed, null, 2)}</pre></div>
+            <div><strong>Изменено</strong><pre>{JSON.stringify(diff.changed, null, 2)}</pre></div>
+          </div>
         </div>
       )}
     </div>

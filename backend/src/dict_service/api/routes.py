@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
@@ -95,7 +95,7 @@ def _dict_out(item: Dictionary) -> DictionaryOut:
         valid_from_column=item.valid_from_column,
         valid_to_column=item.valid_to_column,
         location=item.location,
-        current_snapshot_id=item.current_snapshot_id,
+        current_snapshot_id=str(item.current_snapshot_id) if item.current_snapshot_id is not None else None,
         record_count=item.record_count,
     )
 
@@ -214,7 +214,8 @@ def list_records(
     page_size: int = Query(25, ge=1, le=500),
     snapshot_id: int | None = None,
     as_of: datetime | None = None,
-    as_of_date: datetime | None = None,
+    as_of_date: date | None = None,
+    as_of_dttm: datetime | None = None,
     filter_field: str | None = None,
     filter_value: str | None = None,
 ) -> RecordPageOut:
@@ -234,6 +235,7 @@ def list_records(
         snapshot_id=snapshot_id,
         as_of=as_of,
         as_of_date=as_of_date,
+        as_of_dttm=as_of_dttm,
     )
     return RecordPageOut(
         items=page_data.items,
@@ -249,9 +251,10 @@ def record_history(
     request: Request,
     principal: Annotated[Principal, Depends(require(Permission.DICT_HISTORY))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    granularity: str = "version",
 ) -> list[dict[str, Any]]:
-    key = {key: value for key, value in request.query_params.items()}
-    return service.record_history(principal, name, key)
+    key = {key: value for key, value in request.query_params.items() if key != "granularity"}
+    return service.record_history(principal, name, key, granularity)
 
 
 @router.delete("/dictionaries/{name}/records/purge", status_code=204)
@@ -426,8 +429,8 @@ def list_snapshots(
 ) -> list[SnapshotOut]:
     return [
         SnapshotOut(
-            snapshot_id=item.snapshot_id,
-            parent_id=item.parent_id,
+            snapshot_id=str(item.snapshot_id),
+            parent_id=str(item.parent_id) if item.parent_id is not None else None,
             timestamp=item.timestamp,
             operation=item.operation,
             author=item.author,
@@ -462,8 +465,8 @@ def rollback(
     expected = _require_match(service, principal, name, if_match)
     item = service.rollback(principal, name, payload.snapshot_id, payload.comment, expected)
     return SnapshotOut(
-        snapshot_id=item.snapshot_id,
-        parent_id=item.parent_id,
+        snapshot_id=str(item.snapshot_id),
+        parent_id=str(item.parent_id) if item.parent_id is not None else None,
         timestamp=item.timestamp,
         operation=item.operation,
         author=item.author,

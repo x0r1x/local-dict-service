@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dict_service.domain.errors import ConflictError, NotFoundError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType
@@ -89,8 +90,8 @@ def _stamp(
     comment: str,
 ) -> dict[str, Any]:
     stamped = {field.name: row.get(field.name) for field in business_fields(dictionary)}
-    stamped[dictionary.valid_from_column] = valid_from.isoformat()
-    stamped[dictionary.valid_to_column] = valid_to.isoformat()
+    stamped[dictionary.valid_from_column] = valid_from.isoformat(timespec="microseconds")
+    stamped[dictionary.valid_to_column] = valid_to.isoformat(timespec="microseconds")
     stamped[FLAG_CURRENT] = current
     stamped[FLAG_DELETED] = deleted
     stamped[CHANGED_BY] = author
@@ -110,10 +111,32 @@ def business_equal(dictionary: Dictionary, left: dict[str, Any], right: dict[str
     return all(_comparable(left.get(field.name)) == _comparable(right.get(field.name)) for field in business_fields(dictionary))
 
 
+def business_zone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValidationError("Неизвестный часовой пояс бизнес-даты", details={"timezone": name}) from exc
+
+
+def day_end_utc(day: date, timezone: str) -> datetime:
+    """UTC instant of the next business midnight. The business day is [midnight, next midnight)."""
+    zone = business_zone(timezone)
+    next_midnight = datetime(day.year, day.month, day.day, tzinfo=zone) + timedelta(days=1)
+    return next_midnight.astimezone(UTC).replace(tzinfo=None)
+
+
+def business_date(moment: datetime, timezone: str) -> date:
+    return moment.replace(tzinfo=UTC).astimezone(business_zone(timezone)).date()
+
+
 class Scd2Strategy:
     """SCD Type 2: close the current interval and insert a new version."""
 
     historized = True
+
+    def __init__(self, timezone: str = "Europe/Moscow") -> None:
+        self.timezone = timezone
+        business_zone(timezone)
 
     def plan_insert(
         self,
@@ -148,19 +171,7 @@ class Scd2Strategy:
         start = parse_moment(current.get(dictionary.valid_from_column))
         end = parse_moment(current.get(dictionary.valid_to_column))
         if effective_at == start:
-            replacement = _stamp(
-                dictionary,
-                record,
-                valid_from=start,
-                valid_to=end,
-                current=bool(current.get(FLAG_CURRENT)) and end == OPEN_END,
-                deleted=False,
-                author=author,
-                comment=comment,
-            )
-            next_rows = [replacement if _version_key(dictionary, row) == _version_key(dictionary, current) else row for row in rows]
-            self.validate_invariants(dictionary, next_rows)
-            return ChangeSet(updates=[replacement], result=replacement)
+            raise ConflictError("Изменение с той же меткой времени уже есть")
         closed = _stamp(
             dictionary,
             current,
@@ -262,6 +273,39 @@ class Scd2Strategy:
     def read_as_of(self, dictionary: Dictionary, rows: list[dict[str, Any]], moment: datetime) -> list[dict[str, Any]]:
         return [row for row in rows if _interval(dictionary, row).contains(moment)]
 
+    def read_as_of_date(self, dictionary: Dictionary, rows: list[dict[str, Any]], day: date) -> list[dict[str, Any]]:
+        """State at the end of the business day.
+
+        A version is returned when valid_from < next midnight and valid_to >= next midnight.
+        That is the version covering the last microsecond of the day. A version opened and
+        closed on the same day does not reach the next midnight, and a record deleted during
+        the day is absent.
+        """
+        boundary = day_end_utc(day, self.timezone)
+        return [
+            row
+            for row in rows
+            if parse_moment(row.get(dictionary.valid_from_column)) < boundary
+            and parse_moment(row.get(dictionary.valid_to_column)) >= boundary
+        ]
+
+    def history_by_day(self, dictionary: Dictionary, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not rows:
+            return []
+        ordered = sorted(rows, key=lambda row: parse_moment(row.get(dictionary.valid_from_column)))
+        first = business_date(parse_moment(ordered[0].get(dictionary.valid_from_column)), self.timezone)
+        if any(row.get(FLAG_CURRENT) and not row.get(FLAG_DELETED) for row in ordered):
+            last = business_date(datetime.now(UTC).replace(tzinfo=None), self.timezone)
+        else:
+            final_close = max(parse_moment(row.get(dictionary.valid_to_column)) for row in ordered)
+            last = business_date(final_close - timedelta(microseconds=1), self.timezone)
+        collapsed: list[dict[str, Any]] = []
+        day = first
+        while day <= last:
+            collapsed.extend(self.read_as_of_date(dictionary, ordered, day))
+            day += timedelta(days=1)
+        return collapsed
+
     def validate_invariants(self, dictionary: Dictionary, rows: list[dict[str, Any]]) -> None:
         grouped: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
         for row in rows:
@@ -301,6 +345,8 @@ class Scd2Strategy:
     ) -> dict[str, Any]:
         key = record_key(dictionary, record)
         versions = [row for row in rows if record_key(dictionary, row) == key]
+        if any(parse_moment(row.get(dictionary.valid_from_column)) == effective_at for row in versions):
+            raise ConflictError("Изменение с той же меткой времени уже есть")
         if any(_interval(dictionary, row).contains(effective_at) for row in versions):
             raise ConflictError("На дату действия уже есть версия этого ключа")
         later = [

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from dict_service.domain.errors import ConflictError, NotFoundError, ValidationError
@@ -107,6 +107,14 @@ class Scd1Strategy:
 
     def read_as_of(self, dictionary: Dictionary, rows: list[dict[str, Any]], moment: datetime) -> list[dict[str, Any]]:
         del dictionary, moment
+        return rows
+
+    def read_as_of_date(self, dictionary: Dictionary, rows: list[dict[str, Any]], day: date) -> list[dict[str, Any]]:
+        del dictionary, day
+        return rows
+
+    def history_by_day(self, dictionary: Dictionary, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        del dictionary
         return rows
 
     def validate_invariants(self, dictionary: Dictionary, rows: list[dict[str, Any]]) -> None:

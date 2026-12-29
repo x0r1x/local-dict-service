@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     s3_region: str = "us-east-1"
     dict_namespace: str = "dicts"
     seed_demo: bool = True
+    business_timezone: str = "Europe/Moscow"
 
     keycloak_url: str = "http://localhost:8081"
     keycloak_public_url: str = "http://localhost:8081"

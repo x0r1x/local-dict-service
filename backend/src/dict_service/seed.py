@@ -47,6 +47,71 @@ def seed_demo(service: DictionaryService) -> None:
         ],
         rows=CURRENCIES,
     )
+    _seed_products(service)
+
+
+def _seed_products(service: DictionaryService) -> None:
+    fields = [
+        FieldSchema("sku", FieldType.STRING, required=True, primary_key=True, description="Артикул"),
+        FieldSchema("title", FieldType.STRING, required=True, description="Название"),
+        FieldSchema("price", FieldType.DOUBLE, required=True, description="Цена"),
+    ]
+    try:
+        service.create_dictionary(
+            SEED_PRINCIPAL,
+            name="products",
+            title="Товары",
+            description="Историзируемый справочник с версиями внутри дня",
+            fields=fields,
+            comment="seed",
+            historized=True,
+        )
+    except ConflictError:
+        pass
+    history = service.record_history(SEED_PRINCIPAL, "products", {"sku": "A-1"})
+    if history:
+        return
+    service.insert_record(
+        SEED_PRINCIPAL,
+        "products",
+        {"sku": "A-1", "title": "Ставка 1", "price": 10.0},
+        "seed",
+        effective_at="2024-06-10T08:00:00.000001",
+    )
+    for stamp, title, price in (
+        ("2024-06-10T11:00:00.123456", "Ставка 2", 11.0),
+        ("2024-06-10T13:30:00.123456", "Ставка 3", 12.5),
+        ("2024-06-10T16:45:00.123456", "Ставка 4", 13.0),
+    ):
+        service.update_record(
+            SEED_PRINCIPAL,
+            "products",
+            {"sku": "A-1"},
+            {"sku": "A-1", "title": title, "price": price},
+            "seed intraday",
+            effective_at=stamp,
+        )
+    service.insert_record(
+        SEED_PRINCIPAL,
+        "products",
+        {"sku": "B-2", "title": "Короткий", "price": 4.0},
+        "seed",
+        effective_at="2024-06-09T09:00:00.000001",
+    )
+    service.delete_record(
+        SEED_PRINCIPAL,
+        "products",
+        {"sku": "B-2"},
+        "seed delete",
+        effective_at="2024-06-10T12:00:00.000001",
+    )
+    service.insert_record(
+        SEED_PRINCIPAL,
+        "products",
+        {"sku": "C-3", "title": "Базовый", "price": 7.5},
+        "seed",
+        effective_at="2024-06-01T09:00:00.000001",
+    )
 
 
 def _ensure_table(

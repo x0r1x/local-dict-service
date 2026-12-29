@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Protocol
 
 from dict_service.domain.models import Dictionary
@@ -77,5 +77,9 @@ class ScdStrategy(Protocol):
     def read_current(self, dictionary: Dictionary, rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
 
     def read_as_of(self, dictionary: Dictionary, rows: list[dict[str, Any]], moment: datetime) -> list[dict[str, Any]]: ...
+
+    def read_as_of_date(self, dictionary: Dictionary, rows: list[dict[str, Any]], day: date) -> list[dict[str, Any]]: ...
+
+    def history_by_day(self, dictionary: Dictionary, rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
 
     def validate_invariants(self, dictionary: Dictionary, rows: list[dict[str, Any]]) -> None: ...

@@ -143,6 +143,7 @@ services:
       S3_REGION: ${S3_REGION:-us-east-1}
       DICT_NAMESPACE: ${DICT_NAMESPACE:-dicts}
       SEED_DEMO: ${SEED_DEMO:-true}
+      BUSINESS_TIMEZONE: ${BUSINESS_TIMEZONE:-Europe/Moscow}
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_PUBLIC_URL: http://localhost:${KEYCLOAK_PORT:-8081}
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-dictionaries}

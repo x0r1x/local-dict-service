@@ -498,6 +498,40 @@
             }
           },
           {
+            "name": "as_of_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of Date"
+            }
+          },
+          {
+            "name": "as_of_dttm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of Dttm"
+            }
+          },
+          {
             "name": "filter_field",
             "in": "query",
             "required": false,
@@ -696,6 +730,128 @@
       "delete": {
         "summary": "Delete Record",
         "operationId": "delete_record_api_v1_dictionaries__name__records_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dictionaries/{name}/records/history": {
+      "get": {
+        "summary": "Record History",
+        "operationId": "record_history_api_v1_dictionaries__name__records_history_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "granularity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "version",
+              "title": "Granularity"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Record History Api V1 Dictionaries  Name  Records History Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dictionaries/{name}/records/purge": {
+      "delete": {
+        "summary": "Purge Record",
+        "operationId": "purge_record_api_v1_dictionaries__name__records_purge_delete",
         "security": [
           {
             "HTTPBearer": []
@@ -1309,6 +1465,11 @@
             "type": "string",
             "title": "Comment",
             "default": ""
+          },
+          "effective_at": {
+            "type": "string",
+            "title": "Effective At",
+            "default": ""
           }
         },
         "type": "object",
@@ -1407,6 +1568,38 @@
             "type": "string",
             "title": "Comment",
             "default": ""
+          },
+          "historized": {
+            "type": "boolean",
+            "title": "Historized",
+            "default": true
+          },
+          "validity_preset": {
+            "type": "string",
+            "title": "Validity Preset",
+            "default": "valid"
+          },
+          "valid_from_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From Column"
+          },
+          "valid_to_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To Column"
           }
         },
         "type": "object",
@@ -1451,7 +1644,7 @@
           "current_snapshot_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -1469,6 +1662,21 @@
               }
             ],
             "title": "Record Count"
+          },
+          "historized": {
+            "type": "boolean",
+            "title": "Historized",
+            "default": false
+          },
+          "valid_from_column": {
+            "type": "string",
+            "title": "Valid From Column",
+            "default": "valid_from_dttm"
+          },
+          "valid_to_column": {
+            "type": "string",
+            "title": "Valid To Column",
+            "default": "valid_to_dttm"
           }
         },
         "type": "object",
@@ -1562,6 +1770,11 @@
               }
             ],
             "title": "Field Id"
+          },
+          "system": {
+            "type": "boolean",
+            "title": "System",
+            "default": false
           }
         },
         "type": "object",
@@ -1610,6 +1823,11 @@
               }
             ],
             "title": "Field Id"
+          },
+          "system": {
+            "type": "boolean",
+            "title": "System",
+            "default": false
           }
         },
         "type": "object",
@@ -1808,6 +2026,18 @@
             "type": "string",
             "title": "Comment",
             "default": ""
+          },
+          "effective_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective At"
           }
         },
         "type": "object",
@@ -1880,13 +2110,13 @@
       "SnapshotOut": {
         "properties": {
           "snapshot_id": {
-            "type": "integer",
+            "type": "string",
             "title": "Snapshot Id"
           },
           "parent_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"

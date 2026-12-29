@@ -276,6 +276,41 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     _import(etl, DICT, "products.xlsx", _xlsx(xlsx_rows), "append", "xlsx append")
     _assert_history(admin, DICT, "service-account-dict-etl", "xlsx append", "overwrite", before)
     assert {row["sku"] for row in admin.records(DICT)} == {"A-1", "B-2", "C-3"}
+    intraday = {
+        "sku": "E-5",
+        "title": "Echo 1",
+        "qty": 1,
+        "price": 1.0,
+        "released": "2024-06-10",
+        "active": True,
+        "updated_at": "2024-06-10T08:00:00",
+    }
+    created_echo = admin.request(
+        "POST",
+        f"/api/v1/dictionaries/{DICT}/records",
+        headers={"If-Match": admin.etag(DICT)},
+        json={"values": intraday, "comment": "intraday insert", "effective_at": "2024-06-10T08:00:00.000001"},
+    )
+    assert created_echo.status_code == 201, created_echo.text
+    for index, title in enumerate(("Echo 2", "Echo 3", "Echo 4"), start=1):
+        response = admin.request(
+            "PUT",
+            f"/api/v1/dictionaries/{DICT}/records",
+            headers={"If-Match": admin.etag(DICT)},
+            json={
+                "values": {**intraday, "title": title},
+                "comment": f"intraday {index}",
+                "effective_at": f"2024-06-10T1{index}:00:00.123456",
+            },
+        )
+        assert response.status_code == 200, response.text
+    end_of_day = admin.records(DICT, as_of_date="2024-06-10")
+    assert next(row for row in end_of_day if row["sku"] == "E-5")["title"] == "Echo 4"
+    midday = admin.records(DICT, as_of_dttm="2024-06-10T11:30:00")
+    assert next(row for row in midday if row["sku"] == "E-5")["title"] == "Echo 2"
+    versions = admin.request("GET", f"/api/v1/dictionaries/{DICT}/records/history", params={"sku": "E-5"})
+    assert versions.status_code == 200, versions.text
+    assert [row["title"] for row in versions.json()] == ["Echo 1", "Echo 2", "Echo 3", "Echo 4"]
 
     replacement = [
         {
@@ -427,9 +462,10 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     assert {"A-1", "B-2", "C-3", "D-4"} <= {row["sku"] for row in traveled}
     as_of = admin.records(DICT, as_of=replace_time)
     assert {"A-1", "B-2", "C-3", "D-4"} <= {row["sku"] for row in as_of}
-    business_as_of = admin.records(DICT, as_of_date=replace_time)
+    business_as_of = admin.records(DICT, as_of_dttm=replace_time)
     assert {row["sku"] for row in business_as_of} == {"A-1", "D-4"}
     assert next(row for row in business_as_of if row["sku"] == "A-1")["name"] == "Alpha"
+    assert "E-5" not in {row["sku"] for row in business_as_of}
 
     diff = admin.request(
         "GET",

@@ -25,7 +25,7 @@ export interface Dictionary {
   description: string;
   fields: FieldSchema[];
   location?: string | null;
-  current_snapshot_id?: number | null;
+  current_snapshot_id?: string | null;
   record_count?: number | null;
   historized?: boolean;
   valid_from_column?: string;
@@ -40,8 +40,8 @@ export interface RecordPage {
 }
 
 export interface Snapshot {
-  snapshot_id: number;
-  parent_id: number | null;
+  snapshot_id: string;
+  parent_id: string | null;
   timestamp: string;
   operation: string;
   author: string;

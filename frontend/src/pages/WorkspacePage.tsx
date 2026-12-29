@@ -37,9 +37,7 @@ export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }
         <aside className="sidebar stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <strong>Справочники</strong>
-            {can(me.permissions, "dict.create") && (
-              <button className="btn" onClick={() => setCreating(true)}>Создать</button>
-            )}
+            <button className="btn" disabled={!can(me.permissions, "dict.create")} onClick={() => setCreating(true)}>Создать</button>
           </div>
           {items.map((item) => (
             <a

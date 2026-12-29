@@ -1,0 +1,183 @@
+services:
+  postgres:
+    image: postgres:16.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${HIVE_DB_NAME:-metastore_db}
+      POSTGRES_USER: ${HIVE_DB_USER:-hive}
+      POSTGRES_PASSWORD: ${HIVE_DB_PASSWORD:-hive}
+    volumes:
+      - hive-db:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${HIVE_DB_USER:-hive} -d ${HIVE_DB_NAME:-metastore_db}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks:
+      - dictnet
+
+  minio:
+    # Official MinIO community images were withdrawn in 2026; Chainguard publishes a maintained MinIO build.
+    image: cgr.dev/chainguard/minio@sha256:e8f093ed06f689c29bc6eb714971b0ccbf9134b564a8dea129df3d7acfad55ab
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    healthcheck:
+      test: ["CMD", "/usr/bin/minio", "--version"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    networks:
+      - dictnet
+
+  minio-init:
+    image: amazon/aws-cli:2.22.35
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
+      AWS_ENDPOINT_URL: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-warehouse}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 40); do
+          aws --endpoint-url http://minio:9000 s3 mb s3://$$S3_BUCKET && exit 0
+          aws --endpoint-url http://minio:9000 s3 ls s3://$$S3_BUCKET && exit 0
+          sleep 3
+        done
+        exit 1
+    networks:
+      - dictnet
+
+  hive-metastore:
+    build:
+      context: ./hive
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-warehouse}
+      SERVICE_OPTS: >-
+        -Xmx1G
+        -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
+        -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://postgres:5432/${HIVE_DB_NAME:-metastore_db}
+        -Djavax.jdo.option.ConnectionUserName=${HIVE_DB_USER:-hive}
+        -Djavax.jdo.option.ConnectionPassword=${HIVE_DB_PASSWORD:-hive}
+        -Dhive.metastore.warehouse.dir=s3a://${S3_BUCKET:-warehouse}/
+    ports:
+      - "127.0.0.1:9083:9083"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/9083'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    networks:
+      - dictnet
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HOSTNAME: localhost
+      KC_HOSTNAME_PORT: ${KEYCLOAK_PORT:-8081}
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak/dictionaries-realm.json:/opt/keycloak/data/import/dictionaries-realm.json:ro
+    ports:
+      - "127.0.0.1:8081:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks:
+      - dictnet
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      hive-metastore:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_started
+    environment:
+      HIVE_URI: thrift://hive-metastore:9083
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-warehouse}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      DICT_NAMESPACE: ${DICT_NAMESPACE:-dicts}
+      SEED_DEMO: ${SEED_DEMO:-true}
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_PUBLIC_URL: http://localhost:${KEYCLOAK_PORT:-8081}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-dictionaries}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-dict-ui}
+      KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE:-dict-api}
+      KEYCLOAK_ISSUER: http://localhost:${KEYCLOAK_PORT:-8081}/realms/${KEYCLOAK_REALM:-dictionaries}
+      ROLE_SOURCE: ${ROLE_SOURCE:-realm}
+      ROLE_CLIENT_ID: ${ROLE_CLIENT_ID:-dict-ui}
+      ROLE_NAME_ADMIN: ${ROLE_NAME_ADMIN:-admin}
+      ROLE_NAME_USER: ${ROLE_NAME_USER:-user}
+      ROLE_NAME_VIEWER: ${ROLE_NAME_VIEWER:-viewer}
+      GROUP_NAME_ADMIN: ${GROUP_NAME_ADMIN:-}
+      GROUP_NAME_USER: ${GROUP_NAME_USER:-}
+      GROUP_NAME_VIEWER: ${GROUP_NAME_VIEWER:-}
+      IMPALA_HOST: ${IMPALA_HOST:-}
+      IMPALA_PORT: ${IMPALA_PORT:-21050}
+      CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_REGION: ${S3_REGION:-us-east-1}
+      STATIC_DIR: /app/static
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - dictnet
+
+volumes:
+  hive-db:
+  minio-data:
+
+networks:
+  dictnet:
+    driver: bridge

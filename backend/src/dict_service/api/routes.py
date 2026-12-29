@@ -1,0 +1,387 @@
+from datetime import datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
+
+from dict_service.api.deps import get_principal, get_service, principal_payload, require
+from dict_service.api.schemas import (
+    DictionaryCreate,
+    DictionaryOut,
+    DiffOut,
+    FieldOut,
+    ImportPreviewOut,
+    ImportValidationOut,
+    MeOut,
+    PublicConfigOut,
+    RecordPageOut,
+    RecordWrite,
+    RollbackIn,
+    SchemaUpdate,
+    SnapshotOut,
+)
+from dict_service.application.services import DictionaryService
+from dict_service.config import Settings, get_settings
+from dict_service.domain.models import Dictionary, FieldSchema, Principal
+from dict_service.domain.permissions import Permission
+
+router = APIRouter(prefix="/api/v1")
+
+
+def _fields(items) -> list[FieldSchema]:
+    return [
+        FieldSchema(
+            name=item.name,
+            type=item.type,
+            required=item.required,
+            primary_key=item.primary_key,
+            unique=item.unique,
+            description=item.description,
+            field_id=item.field_id,
+        )
+        for item in items
+    ]
+
+
+def _dict_out(item: Dictionary) -> DictionaryOut:
+    return DictionaryOut(
+        name=item.name,
+        title=item.title,
+        description=item.description,
+        fields=[
+            FieldOut(
+                name=field.name,
+                type=field.type,
+                required=field.required,
+                primary_key=field.primary_key,
+                unique=field.unique,
+                description=field.description,
+                field_id=field.field_id,
+            )
+            for field in item.fields
+        ],
+        location=item.location,
+        current_snapshot_id=item.current_snapshot_id,
+        record_count=item.record_count,
+    )
+
+
+@router.get("/health", summary="Liveness probe", tags=["system"])
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@router.get("/ready", summary="Readiness probe", tags=["system"])
+def ready(request: Request) -> dict[str, str]:
+    request.app.state.dictionary_service._repository.list_dictionaries()
+    return {"status": "ready"}
+
+
+@router.get("/config", response_model=PublicConfigOut)
+def public_config(settings: Annotated[Settings, Depends(get_settings)]) -> PublicConfigOut:
+    return PublicConfigOut(
+        keycloak_url=settings.keycloak_public_url,
+        realm=settings.keycloak_realm,
+        client_id=settings.keycloak_client_id,
+    )
+
+
+@router.get("/me", response_model=MeOut)
+def me(principal: Annotated[Principal, Depends(get_principal)]) -> dict[str, Any]:
+    return principal_payload(principal)
+
+
+@router.get("/dictionaries", response_model=list[DictionaryOut])
+def list_dictionaries(
+    principal: Annotated[Principal, Depends(require(Permission.DICT_LIST))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> list[DictionaryOut]:
+    return [_dict_out(item) for item in service.list_dictionaries(principal)]
+
+
+@router.post("/dictionaries", response_model=DictionaryOut, status_code=201)
+def create_dictionary(
+    payload: DictionaryCreate,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_CREATE))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> DictionaryOut:
+    created = service.create_dictionary(
+        principal,
+        name=payload.name,
+        title=payload.title,
+        description=payload.description,
+        fields=_fields(payload.fields),
+        comment=payload.comment,
+    )
+    return _dict_out(created)
+
+
+@router.get("/dictionaries/{name}", response_model=DictionaryOut)
+def get_dictionary(
+    name: str,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_READ))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    response: Response,
+) -> DictionaryOut:
+    item = service.get_dictionary(principal, name)
+    if item.current_snapshot_id is not None:
+        response.headers["ETag"] = f'"{item.current_snapshot_id}"'
+    return _dict_out(item)
+
+
+@router.delete("/dictionaries/{name}", status_code=204)
+def delete_dictionary(
+    name: str,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_DELETE))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> None:
+    service.delete_dictionary(principal, name)
+
+
+@router.put("/dictionaries/{name}/schema", response_model=DictionaryOut)
+def update_schema(
+    name: str,
+    payload: SchemaUpdate,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_SCHEMA))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    if_match: Annotated[str | None, Header()] = None,
+) -> DictionaryOut:
+    current = service.get_dictionary(principal, name)
+    if if_match and current.current_snapshot_id is not None and if_match.strip('"') != str(current.current_snapshot_id):
+        return JSONResponse(  # type: ignore[return-value]
+            status_code=412,
+            media_type="application/problem+json",
+            content={
+                "type": "https://local-dict-service/problems/precondition_failed",
+                "title": "Precondition Failed",
+                "status": 412,
+                "detail": "ETag does not match the current snapshot",
+                "instance": f"/api/v1/dictionaries/{name}/schema",
+            },
+        )
+    updated = service.update_schema(
+        principal,
+        name,
+        fields=_fields(payload.fields),
+        title=payload.title,
+        description=payload.description,
+        comment=payload.comment,
+    )
+    return _dict_out(updated)
+
+
+@router.get("/dictionaries/{name}/records", response_model=RecordPageOut)
+def list_records(
+    name: str,
+    principal: Annotated[Principal, Depends(get_principal)],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str = "asc",
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=500),
+    snapshot_id: int | None = None,
+    as_of: datetime | None = None,
+    filter_field: str | None = None,
+    filter_value: str | None = None,
+) -> RecordPageOut:
+    filters = {filter_field: filter_value} if filter_field and filter_value is not None else {}
+    page_data = service.list_records(
+        principal,
+        name,
+        search=search,
+        filters=filters,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        page=page,
+        page_size=page_size,
+        snapshot_id=snapshot_id,
+        as_of=as_of,
+    )
+    return RecordPageOut(
+        items=page_data.items,
+        total=page_data.total,
+        page=page_data.page,
+        page_size=page_data.page_size,
+    )
+
+
+@router.post("/dictionaries/{name}/records/bulk", summary="Bulk upsert records")
+def bulk_records(
+    name: str,
+    payload: dict[str, Any],
+    principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> dict[str, int]:
+    rows = payload.get("items") or []
+    count = service.bulk_upsert(principal, name, rows, str(payload.get("comment") or "bulk upsert"))
+    return {"upserted": count}
+
+
+@router.post("/dictionaries/{name}/records")
+def insert_record(
+    name: str,
+    payload: RecordWrite,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> dict[str, Any]:
+    return service.insert_record(principal, name, payload.values, payload.comment)
+
+
+@router.put("/dictionaries/{name}/records")
+def update_record(
+    name: str,
+    payload: RecordWrite,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> dict[str, Any]:
+    return service.update_record(principal, name, payload.values, payload.values, payload.comment)
+
+
+@router.delete("/dictionaries/{name}/records", status_code=204)
+def delete_record(
+    name: str,
+    payload: RecordWrite,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> None:
+    service.delete_record(principal, name, payload.values, payload.comment)
+
+
+@router.post("/dictionaries/{name}/import/preview", response_model=ImportPreviewOut)
+async def preview_import(
+    name: str,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_IMPORT))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    file: UploadFile = File(...),
+) -> ImportPreviewOut:
+    content = await file.read()
+    preview = service.preview_import(principal, name, file.filename or "upload.csv", content)
+    return ImportPreviewOut(
+        columns=preview.columns,
+        rows=preview.rows,
+        total_rows=preview.total_rows,
+        suggested_mapping=preview.suggested_mapping,
+    )
+
+
+@router.post("/dictionaries/{name}/import/validate", response_model=ImportValidationOut)
+async def validate_import(
+    name: str,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_IMPORT))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    file: UploadFile = File(...),
+    mapping: str = Form(...),
+    mode: str = Form("append"),
+) -> ImportValidationOut:
+    import json
+
+    content = await file.read()
+    result = service.validate_import(
+        principal, name, file.filename or "upload.csv", content, json.loads(mapping), mode
+    )
+    return ImportValidationOut(
+        valid=result.valid,
+        errors=result.errors,
+        accepted_rows=result.accepted_rows,
+        rejected_rows=result.rejected_rows,
+    )
+
+
+@router.post("/dictionaries/{name}/import/commit", response_model=ImportValidationOut)
+async def commit_import(
+    name: str,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_IMPORT))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    file: UploadFile = File(...),
+    mapping: str = Form(...),
+    mode: str = Form("append"),
+    comment: str = Form(""),
+) -> ImportValidationOut:
+    import json
+
+    content = await file.read()
+    result = service.commit_import(
+        principal,
+        name,
+        file.filename or "upload.csv",
+        content,
+        json.loads(mapping),
+        mode,
+        comment,
+    )
+    return ImportValidationOut(
+        valid=result.valid,
+        errors=result.errors,
+        accepted_rows=result.accepted_rows,
+        rejected_rows=result.rejected_rows,
+    )
+
+
+@router.get("/dictionaries/{name}/export")
+def export_records(
+    name: str,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_EXPORT))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    fmt: str = "csv",
+) -> Response:
+    filename, content = service.export_records(principal, name, fmt)
+    media = "text/csv" if fmt == "csv" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(
+        content=content,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/dictionaries/{name}/snapshots", response_model=list[SnapshotOut])
+def list_snapshots(
+    name: str,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_HISTORY))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> list[SnapshotOut]:
+    return [
+        SnapshotOut(
+            snapshot_id=item.snapshot_id,
+            parent_id=item.parent_id,
+            timestamp=item.timestamp,
+            operation=item.operation,
+            author=item.author,
+            comment=item.comment,
+            summary=item.summary,
+            is_current=item.is_current,
+        )
+        for item in service.list_snapshots(principal, name)
+    ]
+
+
+@router.get("/dictionaries/{name}/diff", response_model=DiffOut)
+def diff_snapshots(
+    name: str,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_HISTORY))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+    left: int,
+    right: int,
+) -> DiffOut:
+    diff = service.diff_snapshots(principal, name, left, right)
+    return DiffOut(added=diff.added, removed=diff.removed, changed=diff.changed, key_fields=diff.key_fields)
+
+
+@router.post("/dictionaries/{name}/rollback", response_model=SnapshotOut)
+def rollback(
+    name: str,
+    payload: RollbackIn,
+    principal: Annotated[Principal, Depends(require(Permission.DICT_ROLLBACK))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> SnapshotOut:
+    item = service.rollback(principal, name, payload.snapshot_id, payload.comment)
+    return SnapshotOut(
+        snapshot_id=item.snapshot_id,
+        parent_id=item.parent_id,
+        timestamp=item.timestamp,
+        operation=item.operation,
+        author=item.author,
+        comment=item.comment,
+        summary=item.summary,
+        is_current=item.is_current,
+    )

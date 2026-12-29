@@ -1,0 +1,43 @@
+import Keycloak from "keycloak-js";
+import type { Me, PublicConfig } from "../api/types";
+
+let keycloak: Keycloak | null = null;
+
+export async function initAuth(): Promise<Keycloak> {
+  const config = (await fetch("/api/v1/config").then((response) => response.json())) as PublicConfig;
+  keycloak = new Keycloak({
+    url: config.keycloak_url,
+    realm: config.realm,
+    clientId: config.client_id,
+  });
+  await keycloak.init({
+    onLoad: "login-required",
+    pkceMethod: "S256",
+    checkLoginIframe: false,
+  });
+  return keycloak;
+}
+
+export async function getToken(): Promise<string> {
+  if (!keycloak) {
+    throw new Error("Auth is not initialized");
+  }
+  await keycloak.updateToken(30);
+  if (!keycloak.token) {
+    throw new Error("No access token");
+  }
+  return keycloak.token;
+}
+
+export async function logout(): Promise<void> {
+  await keycloak?.logout({ redirectUri: window.location.origin });
+}
+
+export async function loadMe(): Promise<Me> {
+  const token = await getToken();
+  const response = await fetch("/api/v1/me", { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) {
+    throw new Error("Не удалось получить профиль");
+  }
+  return (await response.json()) as Me;
+}

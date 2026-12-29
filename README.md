@@ -1,2 +1,85 @@
-# local-dict-service
-UI/UX service for managing local reference tables (dictionaries) on MinIO + Hive Metastore + Iceberg + Spark + Impala
+# Сервис локальных справочников
+
+UI и публичный API для ведения справочников на платформе MinIO + Hive Metastore + Apache Iceberg. Spark и Impala остаются потребителями тех же таблиц.
+
+## Возможности
+
+- просмотр, поиск, фильтрация, сортировка и постраничный вывод записей;
+- добавление, изменение и удаление записей с проверкой схемы;
+- импорт CSV/XLSX с предпросмотром и проверка ошибок, экспорт CSV/XLSX;
+- создание таблиц и безопасная эволюция схемы;
+- история снимков Iceberg, time travel, сравнение версий и откат;
+- роли `admin`, `user`, `viewer` через Keycloak.
+
+## Архитектура
+
+Подробности: [docs/architecture.md](docs/architecture.md). API: [docs/api.md](docs/api.md). Решения: [docs/decisions.md](docs/decisions.md).
+
+## Запуск стенда
+
+Нужны Docker и Docker Compose.
+
+```bash
+docker compose up --build
+```
+
+Сервисы:
+
+- UI/API: http://localhost:8080
+- Swagger: http://localhost:8080/api/v1/docs
+- Keycloak: http://localhost:8081
+- MinIO API: http://localhost:9000
+- Hive Metastore: localhost:9083
+
+Демо-пользователи Keycloak:
+
+| Логин | Пароль | Роль |
+| --- | --- | --- |
+| admin | admin | admin |
+| editor | editor | user |
+| viewer | viewer | viewer |
+
+Сервисный клиент: `dict-etl` / `dict-etl-secret`, роль `user`.
+
+Администратор Keycloak: `admin` / `admin`.
+
+## Роли
+
+| Действие | admin | user | viewer |
+| --- | --- | --- | --- |
+| Просмотр, поиск, экспорт, история, time travel | да | да | да |
+| Изменение записей и импорт | да | да | нет |
+| Создание/удаление таблиц, схема, откат | да | нет | нет |
+
+Роли назначаются в Keycloak. Источник ролей задаётся `ROLE_SOURCE=realm|client`. Имена ролей: `ROLE_NAME_ADMIN`, `ROLE_NAME_USER`, `ROLE_NAME_VIEWER`. Группы: `GROUP_NAME_*`. Если ролей несколько, побеждает старшая.
+
+## Конфигурация
+
+Основные переменные:
+
+- `HIVE_URI`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`
+- `KEYCLOAK_URL`, `KEYCLOAK_PUBLIC_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_AUDIENCE`, `KEYCLOAK_ISSUER`
+- `IMPALA_HOST`, `IMPALA_PORT` — необязательный refresh метаданных Impala
+- `SEED_DEMO` — демо-справочники `countries` и `currencies`
+
+Пример: `deploy/.env.example`.
+
+После записи сервис вызывает `INVALIDATE METADATA` и `REFRESH` в Impala, если задан `IMPALA_HOST`. Spark/Impala в compose не входят и подключаются к тем же Hive/MinIO.
+
+## Python через uv
+
+```bash
+cd backend
+uv sync --group dev --group test
+uv run uvicorn dict_service.main:create_app --factory --reload --port 8080
+uv run pytest tests/unit
+RUN_INTEGRATION=1 uv run pytest tests/integration
+uv run ruff check src tests
+uv run mypy
+```
+
+Интеграционные тесты требуют поднятых MinIO и Hive Metastore.
+
+## Ограничения MVP
+
+Нет workflow согласования. Управление ролями выполняется в Keycloak. Справочники рассчитаны на умеренный объём: фильтрация выполняется после чтения текущего снимка.

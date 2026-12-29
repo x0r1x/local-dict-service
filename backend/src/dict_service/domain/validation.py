@@ -1,0 +1,158 @@
+import re
+from datetime import date, datetime
+from typing import Any
+
+from dict_service.domain.errors import ValidationError
+from dict_service.domain.models import TYPE_PROMOTIONS, Dictionary, FieldSchema, FieldType
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+
+
+def validate_table_name(name: str) -> str:
+    value = name.strip().lower()
+    if not NAME_RE.match(value):
+        raise ValidationError(
+            "Имя таблицы должно начинаться с буквы и содержать только латиницу, цифры и _"
+        )
+    return value
+
+
+def validate_field_name(name: str) -> str:
+    value = name.strip().lower()
+    if not FIELD_RE.match(value):
+        raise ValidationError(f"Некорректное имя поля: {name}")
+    return value
+
+
+def validate_schema(fields: list[FieldSchema]) -> list[FieldSchema]:
+    if not fields:
+        raise ValidationError("Схема должна содержать хотя бы одно поле")
+    seen: set[str] = set()
+    normalized: list[FieldSchema] = []
+    pk_count = 0
+    for item in fields:
+        name = validate_field_name(item.name)
+        if name in seen:
+            raise ValidationError(f"Поле {name} указано дважды")
+        seen.add(name)
+        required = item.required or item.primary_key
+        if item.primary_key:
+            pk_count += 1
+        normalized.append(
+            FieldSchema(
+                name=name,
+                type=item.type,
+                required=required,
+                primary_key=item.primary_key,
+                unique=item.unique or item.primary_key,
+                description=item.description.strip(),
+                field_id=item.field_id,
+            )
+        )
+    if pk_count == 0:
+        raise ValidationError("Нужно указать хотя бы одно поле первичного ключа")
+    return normalized
+
+
+def parse_value(field: FieldSchema, value: Any) -> Any:
+    if value is None or value == "":
+        if field.required:
+            raise ValidationError(f"Поле {field.name} обязательно")
+        return None
+    try:
+        if field.type == FieldType.STRING:
+            return str(value)
+        if field.type in {FieldType.INT, FieldType.LONG}:
+            if isinstance(value, bool):
+                raise ValueError("bool")
+            return int(value)
+        if field.type in {FieldType.FLOAT, FieldType.DOUBLE}:
+            return float(value)
+        if field.type == FieldType.BOOLEAN:
+            if isinstance(value, bool):
+                return value
+            text = str(value).strip().lower()
+            if text in {"true", "1", "yes", "y", "да"}:
+                return True
+            if text in {"false", "0", "no", "n", "нет"}:
+                return False
+            raise ValueError("boolean")
+        if field.type == FieldType.DATE:
+            if isinstance(value, date) and not isinstance(value, datetime):
+                return value
+            return date.fromisoformat(str(value)[:10])
+        if field.type == FieldType.TIMESTAMP:
+            if isinstance(value, datetime):
+                return value
+            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise ValidationError(f"Поле {field.name}: некорректное значение для типа {field.type}") from exc
+    raise ValidationError(f"Неподдерживаемый тип поля {field.type}")
+
+
+def validate_record(dictionary: Dictionary, payload: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
+    known = {item.name: item for item in dictionary.fields}
+    unknown = [key for key in payload if key not in known]
+    if unknown:
+        raise ValidationError("Неизвестные поля", details={"fields": unknown})
+    result: dict[str, Any] = {}
+    for field in dictionary.fields:
+        if field.name not in payload:
+            if partial:
+                continue
+            if field.required:
+                raise ValidationError(f"Поле {field.name} обязательно")
+            result[field.name] = None
+            continue
+        result[field.name] = parse_value(field, payload[field.name])
+    return result
+
+
+def record_key(dictionary: Dictionary, record: dict[str, Any]) -> tuple[Any, ...]:
+    keys = [field.name for field in dictionary.fields if field.primary_key]
+    return tuple(record.get(name) for name in keys)
+
+
+def assert_unique(
+    dictionary: Dictionary,
+    records: list[dict[str, Any]],
+    candidate: dict[str, Any],
+    *,
+    ignore_key: tuple[Any, ...] | None = None,
+) -> None:
+    unique_fields = [field for field in dictionary.fields if field.is_unique]
+    candidate_key = record_key(dictionary, candidate)
+    for existing in records:
+        existing_key = record_key(dictionary, existing)
+        if ignore_key is not None and existing_key == ignore_key:
+            continue
+        for field in unique_fields:
+            value = candidate.get(field.name)
+            if value is not None and existing.get(field.name) == value:
+                raise ValidationError(f"Значение поля {field.name} должно быть уникальным")
+        if existing_key == candidate_key:
+            raise ValidationError("Запись с таким первичным ключом уже существует")
+
+
+def validate_schema_evolution(current: list[FieldSchema], updated: list[FieldSchema]) -> None:
+    current_by_id = {field.field_id: field for field in current if field.field_id is not None}
+    current_by_name = {field.name: field for field in current}
+    for field in updated:
+        previous = None
+        if field.field_id is not None:
+            previous = current_by_id.get(field.field_id)
+        if previous is None:
+            previous = current_by_name.get(field.name)
+        if previous is None:
+            if field.required:
+                raise ValidationError(
+                    f"Новое поле {field.name} должно быть необязательным при безопасной эволюции схемы"
+                )
+            continue
+        if previous.type != field.type and (previous.type, field.type) not in TYPE_PROMOTIONS:
+            raise ValidationError(
+                f"Нельзя изменить тип поля {previous.name} с {previous.type} на {field.type}"
+            )
+        if field.required and not previous.required:
+            raise ValidationError(f"Нельзя сделать поле {field.name} обязательным")

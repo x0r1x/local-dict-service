@@ -1,0 +1,73 @@
+import { useEffect, useState } from "react";
+import { api } from "../../shared/api/client";
+import type { DiffResult, Me, Snapshot } from "../../shared/api/types";
+import { can } from "../../shared/lib/permissions";
+
+export function HistoryPanel({
+  name,
+  me,
+  onTravel,
+}: {
+  name: string;
+  me: Me;
+  onTravel: (snapshotId: number | null) => void;
+}) {
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
+  const [left, setLeft] = useState<number | "">("");
+  const [right, setRight] = useState<number | "">("");
+  const [diff, setDiff] = useState<DiffResult | null>(null);
+  const [error, setError] = useState("");
+
+  async function load() {
+    setSnapshots(await api.listSnapshots(name));
+  }
+
+  useEffect(() => {
+    load().catch((err: Error) => setError(err.message));
+  }, [name]);
+
+  return (
+    <div className="stack">
+      {error && <div className="error">{error}</div>}
+      <table>
+        <thead>
+          <tr><th>Снимок</th><th>Когда</th><th>Кто</th><th>Что</th><th></th></tr>
+        </thead>
+        <tbody>
+          {snapshots.map((item) => (
+            <tr key={item.snapshot_id}>
+              <td>{item.snapshot_id} {item.is_current && <span className="badge">текущий</span>}</td>
+              <td>{new Date(item.timestamp).toLocaleString("ru-RU")}</td>
+              <td>{item.author || "—"}</td>
+              <td>{item.comment || item.operation}</td>
+              <td className="row">
+                <button className="btn secondary" onClick={() => onTravel(item.snapshot_id)}>Открыть</button>
+                {can(me.permissions, "dict.rollback") && !item.is_current && (
+                  <button className="btn" onClick={() => api.rollback(name, item.snapshot_id, "откат").then(load)}>Откатить</button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="row">
+        <select value={left} onChange={(e) => setLeft(Number(e.target.value))}>
+          <option value="">Версия A</option>
+          {snapshots.map((item) => <option key={item.snapshot_id} value={item.snapshot_id}>{item.snapshot_id}</option>)}
+        </select>
+        <select value={right} onChange={(e) => setRight(Number(e.target.value))}>
+          <option value="">Версия B</option>
+          {snapshots.map((item) => <option key={item.snapshot_id} value={item.snapshot_id}>{item.snapshot_id}</option>)}
+        </select>
+        <button className="btn secondary" disabled={!left || !right} onClick={async () => setDiff(await api.diff(name, Number(left), Number(right)))}>Сравнить</button>
+        <button className="btn secondary" onClick={() => onTravel(null)}>Текущая версия</button>
+      </div>
+      {diff && (
+        <div className="card stack">
+          <div>Добавлено: {diff.added.length}, удалено: {diff.removed.length}, изменено: {diff.changed.length}</div>
+          <pre>{JSON.stringify(diff, null, 2)}</pre>
+        </div>
+      )}
+    </div>
+  );
+}

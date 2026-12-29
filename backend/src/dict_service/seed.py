@@ -131,6 +131,7 @@ def _ensure_table(
             description=description,
             fields=fields,
             comment="seed",
+            historized=False,
         )
     except ConflictError:
         existing = service.get_dictionary(SEED_PRINCIPAL, name)

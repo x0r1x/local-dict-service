@@ -10,7 +10,7 @@ from typing import Any
 import boto3
 import pyarrow as pa
 from botocore.client import Config
-from pyiceberg.catalog import Catalog, load_catalog
+from pyiceberg.catalog import load_catalog
 from pyiceberg.exceptions import (
     CommitFailedException,
     NamespaceAlreadyExistsError,
@@ -130,9 +130,14 @@ class IcebergDictionaryStore:
         self._settings = settings
         self._locks: dict[str, threading.RLock] = {}
         self._locks_guard = threading.Lock()
+        self._catalog_lock = threading.RLock()
         patch_hive_client()
         _ensure_bucket(settings)
-        self._catalog: Catalog = load_catalog(
+        self._open_catalog()
+
+    def _open_catalog(self) -> None:
+        settings = self._settings
+        self._catalog = load_catalog(
             "hive",
             **{
                 "type": "hive",
@@ -148,6 +153,30 @@ class IcebergDictionaryStore:
             self._catalog.create_namespace(settings.dict_namespace)
         except NamespaceAlreadyExistsError:
             pass
+
+    def _retry_catalog(self, action):
+        # HiveCatalog keeps one Thrift socket. FastAPI runs sync routes in a thread pool,
+        # so concurrent calls otherwise close the socket under another request.
+        with self._catalog_lock:
+            last_error: Exception | None = None
+            for attempt in range(3):
+                try:
+                    return action()
+                except Exception as exc:
+                    last_error = exc
+                    broken = (
+                        "Transport not open" in str(exc)
+                        or exc.__class__.__name__ == "TTransportException"
+                        or (isinstance(exc, AttributeError) and ("recv" in str(exc) or "settimeout" in str(exc)))
+                    )
+                    if not broken:
+                        raise
+                    self._open_catalog()
+                    if attempt == 2:
+                        raise
+            if last_error is not None:
+                raise last_error
+            raise RuntimeError("catalog retry failed")
 
     def _lock(self, name: str) -> threading.RLock:
         with self._locks_guard:
@@ -167,13 +196,13 @@ class IcebergDictionaryStore:
 
     def _load(self, name: str):
         try:
-            return self._catalog.load_table(self._ident(name))
+            return self._retry_catalog(lambda: self._catalog.load_table(self._ident(name)))
         except NoSuchTableError as exc:
             raise NotFoundError(f"Справочник {name} не найден") from exc
 
     def _write(self, action):
         try:
-            return action()
+            return self._retry_catalog(action)
         except CommitFailedException as exc:
             raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
 
@@ -289,7 +318,7 @@ class IcebergDictionaryStore:
 
     def list_dictionaries(self) -> list[Dictionary]:
         result = []
-        for ident in self._catalog.list_tables(self._settings.dict_namespace):
+        for ident in self._retry_catalog(lambda: self._catalog.list_tables(self._settings.dict_namespace)):
             name = ident[-1] if isinstance(ident, tuple) else str(ident).split(".")[-1]
             result.append(self.get_dictionary(name))
         return sorted(result, key=lambda item: item.name)
@@ -300,17 +329,37 @@ class IcebergDictionaryStore:
     def create_dictionary(self, dictionary: Dictionary, *, author: str, comment: str) -> Dictionary:
         location = f"{self._settings.warehouse_uri.rstrip('/')}/{self._settings.dict_namespace}/{dictionary.name}"
         self._pending_valid_from = dictionary.valid_from_column if dictionary.historized else None
+        def create() -> None:
+            try:
+                table = self._catalog.create_table(
+                    self._ident(dictionary.name),
+                    schema=self._schema(dictionary.fields),
+                    location=location,
+                    properties=self._table_properties(dictionary),
+                )
+            except TableAlreadyExistsError:
+                table = self._catalog.load_table(self._ident(dictionary.name))
+                if table.current_snapshot() is not None:
+                    raise
+            if table.current_snapshot() is None:
+                empty = self._arrow(dictionary, [])
+                table.append(empty, snapshot_properties=self._props(author, comment, "create"))
+
         try:
-            table = self._catalog.create_table(
-                self._ident(dictionary.name),
-                schema=self._schema(dictionary.fields),
-                location=location,
-                properties=self._table_properties(dictionary),
-            )
+            self._retry_catalog(create)
         except TableAlreadyExistsError as exc:
             raise ConflictError(f"Справочник {dictionary.name} уже существует") from exc
-        empty = self._arrow(dictionary, [])
-        self._write(lambda: table.append(empty, snapshot_properties=self._props(author, comment, "create")))
+        except Exception as exc:
+            if "Transport not open" not in str(exc) and exc.__class__.__name__ != "TTransportException":
+                raise
+            self._open_catalog()
+            try:
+                recovered = self.get_dictionary(dictionary.name)
+            except NotFoundError:
+                raise exc from None
+            if recovered.current_snapshot_id is None:
+                raise exc
+            return recovered
         return self.get_dictionary(dictionary.name)
 
     def _purge_location(self, name: str, location: str) -> None:
@@ -350,7 +399,7 @@ class IcebergDictionaryStore:
         with self._lock(name):
             table = self._load(name)
             location = table.location()
-            self._catalog.drop_table(self._ident(name))
+            self._retry_catalog(lambda: self._catalog.drop_table(self._ident(name)))
             self._purge_location(name, location)
 
     def _schema_matches(self, actual: list[FieldSchema], expected: list[FieldSchema]) -> bool:
@@ -381,7 +430,7 @@ class IcebergDictionaryStore:
         author: str,
         comment: str,
     ) -> Dictionary:
-        with self._lock(name):
+        with self._lock(name), self._catalog_lock:
             table = self._load(name)
             current_fields = list(table.schema().fields)
             current_by_id = {field.field_id: field for field in current_fields}

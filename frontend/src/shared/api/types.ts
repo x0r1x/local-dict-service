@@ -53,7 +53,11 @@ export interface Snapshot {
 export interface DiffResult {
   added: Record<string, unknown>[];
   removed: Record<string, unknown>[];
-  changed: { key: Record<string, unknown>; before: Record<string, unknown>; after: Record<string, unknown> }[];
+  changed: {
+    key: Record<string, unknown>;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+  }[];
   key_fields: string[];
 }
 

@@ -1,0 +1,36 @@
+import { expect, test } from "@playwright/test";
+import { login, users } from "./helpers";
+
+test("вход администратора, пользователя и наблюдателя", async ({ page }) => {
+  for (const account of [users.admin, users.user, users.viewer]) {
+    await login(page, account.username, account.password);
+    await expect(page.getByTestId("current-user")).toHaveText(account.username);
+    await expect(page.getByTestId("current-role")).toHaveText(account.role);
+    await page.getByTestId("logout").click();
+    await expect(page.locator("#username")).toBeVisible();
+  }
+});
+
+test("неверный пароль остаётся на форме Keycloak", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("#username").fill("admin");
+  await page.locator("#password").fill("wrong-password");
+  await page.locator("#kc-login").click();
+  await expect(page.getByText("Invalid username or password.")).toBeVisible();
+  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+});
+
+test("выход завершает сессию, повторный вход нужен снова", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await page.getByTestId("logout").click();
+  await expect(page.locator("#username")).toBeVisible();
+  await page.goto("/");
+  await expect(page.locator("#username")).toBeVisible();
+});
+
+test("очистка cookie сессии возвращает на вход", async ({ page, context }) => {
+  await login(page, "viewer", "viewer");
+  await context.clearCookies();
+  await page.goto("/");
+  await expect(page.locator("#username")).toBeVisible();
+});

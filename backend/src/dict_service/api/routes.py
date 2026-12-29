@@ -36,7 +36,7 @@ def _require_match(service: DictionaryService, principal: Principal, name: str, 
     current = service.get_dictionary(principal, name)
     expected = if_match.strip().strip('"')
     if current.current_snapshot_id is None or expected != str(current.current_snapshot_id):
-        raise PreconditionError("ETag does not match the current snapshot")
+        raise PreconditionError()
     return current.current_snapshot_id
 
 

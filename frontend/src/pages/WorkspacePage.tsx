@@ -4,8 +4,16 @@ import type { Dictionary, FieldSchema, Me } from "../shared/api/types";
 import { can } from "../shared/lib/permissions";
 import { DictionaryDetail } from "../features/dictionary/DictionaryDetail";
 import { CreateDictionaryForm } from "../features/schema/CreateDictionaryForm";
+import { Badge } from "../shared/ui/badge";
+import { Button } from "../shared/ui/button";
 
-export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }) {
+export function WorkspacePage({
+  me,
+  onLogout,
+}: {
+  me: Me;
+  onLogout: () => void;
+}) {
   const [items, setItems] = useState<Dictionary[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -25,7 +33,14 @@ export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }
     reload().catch((err: Error) => setError(err.message));
   }, []);
 
-  const current = useMemo(() => items.find((item) => item.name === selected) || null, [items, selected]);
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
+
+  const current = useMemo(
+    () => items.find((item) => item.name === selected) || null,
+    [items, selected],
+  );
 
   function chooseTheme(next: string) {
     setTheme(next);
@@ -33,30 +48,83 @@ export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }
   }
 
   return (
-    <div className={`shell theme-${theme}`}>
-      <header className="topbar">
-        <div className="brand"><span className="brand-mark">С</span>Локальные справочники</div>
-        <div className="meta">
-          <div className="theme-switch" role="group" aria-label="Вариант оформления">
-            <button className={theme === "ops" ? "active" : ""} onClick={() => chooseTheme("ops")}>Операционный</button>
-            <button className={theme === "dark" ? "active" : ""} onClick={() => chooseTheme("dark")}>Тёмный</button>
+    <div
+      className={`grid min-h-screen grid-rows-[auto_1fr] bg-background text-foreground ${theme === "dark" ? "theme-dark" : "theme-ops"}`}
+      data-testid="app-shell"
+    >
+      <header className="flex items-center justify-between bg-header px-6 py-3 text-header-foreground">
+        <div className="flex items-center gap-2 font-bold">
+          <span className="grid size-7 place-items-center rounded-lg bg-white text-sm text-primary">
+            С
+          </span>
+          Локальные справочники
+        </div>
+        <div className="flex items-center gap-3">
+          <div
+            className="flex gap-1 rounded-full bg-white/15 p-1"
+            role="group"
+            aria-label="Вариант оформления"
+          >
+            <Button
+              data-testid="theme-ops"
+              size="sm"
+              variant={theme === "ops" ? "secondary" : "ghost"}
+              className={theme === "ops" ? "" : "text-header-foreground"}
+              onClick={() => chooseTheme("ops")}
+            >
+              Операционный
+            </Button>
+            <Button
+              data-testid="theme-dark"
+              size="sm"
+              variant={theme === "dark" ? "secondary" : "ghost"}
+              className={theme === "dark" ? "" : "text-header-foreground"}
+              onClick={() => chooseTheme("dark")}
+            >
+              Тёмный
+            </Button>
           </div>
-          <span>{me.username}</span>
-          <span className="badge">{me.role}</span>
-          <button className="btn secondary" onClick={onLogout}>Выйти</button>
+          <a
+            data-testid="swagger-link"
+            className="text-header-foreground underline-offset-4 hover:underline"
+            href="/api/v1/docs"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Swagger
+          </a>
+          <span data-testid="current-user">{me.username}</span>
+          <Badge data-testid="current-role" variant="secondary">
+            {me.role}
+          </Badge>
+          <Button
+            className="bg-white/15 text-header-foreground hover:bg-white/25"
+            data-testid="logout"
+            variant="secondary"
+            onClick={onLogout}
+          >
+            Выйти
+          </Button>
         </div>
       </header>
-      <div className="layout">
-        <aside className="sidebar stack">
-          <div className="row" style={{ justifyContent: "space-between" }}>
+      <div className="grid min-h-0 grid-cols-1 md:grid-cols-[272px_1fr]">
+        <aside className="flex max-h-[calc(100vh-4rem)] flex-col gap-3 overflow-y-auto border-r border-border bg-sidebar p-4 text-sidebar-foreground">
+          <div className="flex items-center justify-between gap-2">
             <strong>Справочники</strong>
-            <button className="btn" disabled={!can(me.permissions, "dict.create")} onClick={() => setCreating(true)}>Создать</button>
+            <Button
+              data-testid="create-dictionary"
+              disabled={!can(me.permissions, "dict.create")}
+              onClick={() => setCreating(true)}
+            >
+              Создать
+            </Button>
           </div>
           {items.map((item) => (
             <a
               key={item.name}
               href={`#${item.name}`}
-              className={`dict-link ${selected === item.name ? "active" : ""}`}
+              data-testid={`dict-link-${item.name}`}
+              className={`block rounded-xl px-3 py-2 text-inherit no-underline ${selected === item.name ? "bg-sidebar-accent" : "hover:bg-sidebar-accent"}`}
               onClick={(event) => {
                 event.preventDefault();
                 setSelected(item.name);
@@ -64,12 +132,18 @@ export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }
               }}
             >
               <div>{item.title || item.name}</div>
-              <div className="muted">{item.name} · {item.record_count ?? 0}</div>
+              <div className="text-sm text-muted-foreground">
+                {item.name} · {item.record_count ?? 0}
+              </div>
             </a>
           ))}
         </aside>
-        <main className="content stack">
-          {error && <div className="error">{error}</div>}
+        <main className="flex flex-col gap-4 p-6">
+          {error && (
+            <div className="text-destructive" data-testid="workspace-error">
+              {error}
+            </div>
+          )}
           {creating && can(me.permissions, "dict.create") ? (
             <CreateDictionaryForm
               onCancel={() => setCreating(false)}
@@ -80,13 +154,11 @@ export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }
               }}
             />
           ) : current ? (
-            <DictionaryDetail
-              dictionary={current}
-              me={me}
-              onChanged={reload}
-            />
+            <DictionaryDetail dictionary={current} me={me} onChanged={reload} />
           ) : (
-            <div className="card">Выберите справочник слева.</div>
+            <div className="rounded-xl bg-card p-4 ring-1 ring-foreground/10">
+              Выберите справочник слева.
+            </div>
           )}
         </main>
       </div>

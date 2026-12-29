@@ -117,7 +117,7 @@ def register_error_handlers(app: FastAPI) -> None:
         logging.getLogger(__name__).exception("Unhandled error %s", request_id)
         return problem_response(
             500,
-            detail="Internal server error",
+            detail="Сервис временно недоступен. Повторите попытку.",
             type_uri="about:blank",
             instance=f"urn:uuid:{request_id}",
         )

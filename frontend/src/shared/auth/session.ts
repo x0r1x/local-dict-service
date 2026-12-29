@@ -4,7 +4,9 @@ import type { Me, PublicConfig } from "../api/types";
 let keycloak: Keycloak | null = null;
 
 export async function initAuth(): Promise<Keycloak> {
-  const config = (await fetch("/api/v1/config").then((response) => response.json())) as PublicConfig;
+  const config = (await fetch("/api/v1/config").then((response) =>
+    response.json(),
+  )) as PublicConfig;
   keycloak = new Keycloak({
     url: config.keycloak_url,
     realm: config.realm,
@@ -22,9 +24,14 @@ export async function getToken(): Promise<string> {
   if (!keycloak) {
     throw new Error("Auth is not initialized");
   }
-  await keycloak.updateToken(30);
+  try {
+    await keycloak.updateToken(30);
+  } catch {
+    await keycloak.login();
+    throw new Error("Сессия истекла. Войдите снова.");
+  }
   if (!keycloak.token) {
-    throw new Error("No access token");
+    throw new Error("Сессия истекла. Войдите снова.");
   }
   return keycloak.token;
 }
@@ -35,7 +42,9 @@ export async function logout(): Promise<void> {
 
 export async function loadMe(): Promise<Me> {
   const token = await getToken();
-  const response = await fetch("/api/v1/me", { headers: { Authorization: `Bearer ${token}` } });
+  const response = await fetch("/api/v1/me", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
   if (!response.ok) {
     throw new Error("Не удалось получить профиль");
   }

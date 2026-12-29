@@ -2,6 +2,18 @@ import { useEffect, useState } from "react";
 import { api } from "../../shared/api/client";
 import type { DiffResult, Me, Snapshot } from "../../shared/api/types";
 import { can } from "../../shared/lib/permissions";
+import { Badge } from "../../shared/ui/badge";
+import { Button } from "../../shared/ui/button";
+import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
+import { FieldSelect } from "../../shared/ui/field-select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../../shared/ui/table";
 
 export function HistoryPanel({
   name,
@@ -17,6 +29,7 @@ export function HistoryPanel({
   const [right, setRight] = useState("");
   const [diff, setDiff] = useState<DiffResult | null>(null);
   const [error, setError] = useState("");
+  const [rollbackId, setRollbackId] = useState<string | null>(null);
 
   async function load() {
     setSnapshots(await api.listSnapshots(name));
@@ -34,58 +47,147 @@ export function HistoryPanel({
     ancestors.add(cursor);
     cursor = byId.get(cursor)?.parent_id ?? null;
   }
+  const snapshotOptions = snapshots.map((item) => ({
+    value: item.snapshot_id,
+    label: item.snapshot_id,
+  }));
 
   return (
-    <div className="stack">
-      {error && <div className="error">{error}</div>}
-      <table>
-        <thead>
-          <tr><th>Снимок</th><th>Когда</th><th>Кто</th><th>Что</th><th></th></tr>
-        </thead>
-        <tbody>
+    <div className="flex flex-col gap-3">
+      {error && (
+        <div className="text-destructive" data-testid="history-error">
+          {error}
+        </div>
+      )}
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Снимок</TableHead>
+            <TableHead>Когда</TableHead>
+            <TableHead>Кто</TableHead>
+            <TableHead>Что</TableHead>
+            <TableHead></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {snapshots.map((item) => (
-            <tr key={item.snapshot_id}>
-              <td>{item.snapshot_id} {item.is_current && <span className="badge">текущий</span>}</td>
-              <td>{new Date(item.timestamp).toLocaleString("ru-RU")}</td>
-              <td>{item.author || "—"}</td>
-              <td>{item.comment || item.operation}</td>
-              <td className="row">
-                <button className="btn secondary" onClick={() => onTravel(item.snapshot_id)}>Открыть</button>
-                {can(me.permissions, "dict.rollback") && ancestors.has(item.snapshot_id) && (
-                  <button
-                    className="btn"
-                    onClick={() => api.rollback(name, item.snapshot_id, "откат").then(load).catch((err: Error) => setError(err.message))}
+            <TableRow key={item.snapshot_id}>
+              <TableCell>
+                {item.snapshot_id} {item.is_current && <Badge>текущий</Badge>}
+              </TableCell>
+              <TableCell>
+                {new Date(item.timestamp).toLocaleString("ru-RU")}
+              </TableCell>
+              <TableCell>{item.author || "—"}</TableCell>
+              <TableCell>{item.comment || item.operation}</TableCell>
+              <TableCell>
+                <div className="flex gap-2">
+                  <Button
+                    variant="secondary"
+                    data-testid="snapshot-open"
+                    onClick={() => onTravel(item.snapshot_id)}
                   >
-                    Откатить
-                  </button>
-                )}
-              </td>
-            </tr>
+                    Открыть
+                  </Button>
+                  {can(me.permissions, "dict.rollback") &&
+                    ancestors.has(item.snapshot_id) && (
+                      <Button
+                        data-testid="snapshot-rollback"
+                        onClick={() => setRollbackId(item.snapshot_id)}
+                      >
+                        Откатить
+                      </Button>
+                    )}
+                </div>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
-      <div className="row">
-        <select value={left} onChange={(e) => setLeft(e.target.value)}>
-          <option value="">Версия A</option>
-          {snapshots.map((item) => <option key={item.snapshot_id} value={item.snapshot_id}>{item.snapshot_id}</option>)}
-        </select>
-        <select value={right} onChange={(e) => setRight(e.target.value)}>
-          <option value="">Версия B</option>
-          {snapshots.map((item) => <option key={item.snapshot_id} value={item.snapshot_id}>{item.snapshot_id}</option>)}
-        </select>
-        <button className="btn secondary" disabled={!left || !right} onClick={async () => setDiff(await api.diff(name, left, right))}>Сравнить</button>
-        <button className="btn secondary" onClick={() => onTravel(null)}>Текущая версия</button>
+        </TableBody>
+      </Table>
+      <div className="flex flex-wrap gap-2">
+        <FieldSelect
+          testId="diff-left"
+          value={left}
+          onValueChange={setLeft}
+          placeholder="Версия A"
+          options={snapshotOptions}
+        />
+        <FieldSelect
+          testId="diff-right"
+          value={right}
+          onValueChange={setRight}
+          placeholder="Версия B"
+          options={snapshotOptions}
+        />
+        <Button
+          variant="secondary"
+          data-testid="diff-run"
+          disabled={!left || !right}
+          onClick={async () => {
+            try {
+              setDiff(await api.diff(name, left, right));
+              setError("");
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          }}
+        >
+          Сравнить
+        </Button>
+        <Button
+          variant="secondary"
+          data-testid="history-current"
+          onClick={() => onTravel(null)}
+        >
+          Текущая версия
+        </Button>
       </div>
       {diff && (
-        <div className="card stack">
-          <div>Добавлено: {diff.added.length}, удалено: {diff.removed.length}, изменено: {diff.changed.length}</div>
-          <div className="diff-grid">
-            <div><strong>Добавлено</strong><pre>{JSON.stringify(diff.added, null, 2)}</pre></div>
-            <div><strong>Удалено</strong><pre>{JSON.stringify(diff.removed, null, 2)}</pre></div>
-            <div><strong>Изменено</strong><pre>{JSON.stringify(diff.changed, null, 2)}</pre></div>
+        <div
+          className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+          data-testid="diff-result"
+        >
+          <div>
+            Добавлено: {diff.added.length}, удалено: {diff.removed.length},
+            изменено: {diff.changed.length}
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            <div>
+              <strong>Добавлено</strong>
+              <pre className="mt-2 text-xs whitespace-pre-wrap">
+                {JSON.stringify(diff.added, null, 2)}
+              </pre>
+            </div>
+            <div>
+              <strong>Удалено</strong>
+              <pre className="mt-2 text-xs whitespace-pre-wrap">
+                {JSON.stringify(diff.removed, null, 2)}
+              </pre>
+            </div>
+            <div>
+              <strong>Изменено</strong>
+              <pre className="mt-2 text-xs whitespace-pre-wrap">
+                {JSON.stringify(diff.changed, null, 2)}
+              </pre>
+            </div>
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={rollbackId !== null}
+        title="Откатить к этому снимку?"
+        description="Текущее состояние таблицы будет заменено выбранным снимком."
+        onCancel={() => setRollbackId(null)}
+        onConfirm={() => {
+          const id = rollbackId;
+          setRollbackId(null);
+          if (!id) return;
+          api
+            .rollback(name, id, "откат")
+            .then(load)
+            .catch((err: Error) => setError(err.message));
+        }}
+      />
     </div>
   );
 }

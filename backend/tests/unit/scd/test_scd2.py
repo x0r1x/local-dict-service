@@ -86,6 +86,30 @@ def test_scd2_backdated_insert_and_logical_delete() -> None:
     assert strategy.read_as_of(DICTIONARY, rows, datetime(2024, 3, 15))[0]["title"] == "Beta"
 
 
+def test_scd2_future_change_stays_out_of_the_current_view() -> None:
+    strategy = Scd2Strategy()
+    inserted = strategy.plan_insert(
+        DICTIONARY,
+        [],
+        {"sku": "F-1", "title": "Now"},
+        effective_at=datetime(2024, 1, 1),
+        author="admin",
+        comment="insert",
+    )
+    updated = strategy.plan_update(
+        DICTIONARY,
+        list(inserted.inserts),
+        {"sku": "F-1"},
+        {"sku": "F-1", "title": "Later"},
+        effective_at=datetime(2099, 1, 1),
+        author="admin",
+        comment="future",
+    )
+    history = [*updated.updates, *updated.inserts]
+    assert strategy.read_current(DICTIONARY, history)[0]["title"] == "Now"
+    assert strategy.read_as_of(DICTIONARY, history, datetime(2099, 1, 2))[0]["title"] == "Later"
+
+
 def test_scd2_rejects_overlapping_insert() -> None:
     strategy = Scd2Strategy()
     inserted = strategy.plan_insert(

@@ -59,6 +59,7 @@ export function SchemaEditor({
               <TableCell>
                 <Input
                   data-testid={`schema-name-${index}`}
+                  aria-label={`Имя поля ${index + 1}`}
                   disabled={readOnly}
                   value={field.name}
                   onChange={(e) => update(index, { name: e.target.value })}
@@ -78,6 +79,7 @@ export function SchemaEditor({
               <TableCell>
                 <Checkbox
                   data-testid={`schema-required-${index}`}
+                  aria-label={`Обязательное поле ${index + 1}`}
                   disabled={readOnly}
                   checked={field.required}
                   onCheckedChange={(checked) =>
@@ -88,6 +90,7 @@ export function SchemaEditor({
               <TableCell>
                 <Checkbox
                   data-testid={`schema-pk-${index}`}
+                  aria-label={`Первичный ключ ${index + 1}`}
                   disabled={readOnly}
                   checked={field.primary_key}
                   onCheckedChange={(checked) =>
@@ -101,6 +104,8 @@ export function SchemaEditor({
               </TableCell>
               <TableCell>
                 <Checkbox
+                  data-testid={`schema-unique-${index}`}
+                  aria-label={`Уникальное поле ${index + 1}`}
                   disabled={readOnly}
                   checked={field.unique}
                   onCheckedChange={(checked) =>
@@ -111,6 +116,7 @@ export function SchemaEditor({
               <TableCell>
                 <Input
                   data-testid={`schema-doc-${index}`}
+                  aria-label={`Описание поля ${index + 1}`}
                   disabled={readOnly}
                   value={field.description}
                   onChange={(e) =>

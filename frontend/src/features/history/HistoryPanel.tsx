@@ -39,14 +39,6 @@ export function HistoryPanel({
     load().catch((err: Error) => setError(err.message));
   }, [name]);
 
-  const current = snapshots.find((item) => item.is_current);
-  const ancestors = new Set<string>();
-  let cursor = current?.parent_id ?? null;
-  const byId = new Map(snapshots.map((item) => [item.snapshot_id, item]));
-  while (cursor != null) {
-    ancestors.add(cursor);
-    cursor = byId.get(cursor)?.parent_id ?? null;
-  }
   const snapshotOptions = snapshots.map((item) => ({
     value: item.snapshot_id,
     label: item.snapshot_id,
@@ -89,15 +81,14 @@ export function HistoryPanel({
                   >
                     Открыть
                   </Button>
-                  {can(me.permissions, "dict.rollback") &&
-                    ancestors.has(item.snapshot_id) && (
-                      <Button
-                        data-testid="snapshot-rollback"
-                        onClick={() => setRollbackId(item.snapshot_id)}
-                      >
-                        Откатить
-                      </Button>
-                    )}
+                  {can(me.permissions, "dict.rollback") && !item.is_current && (
+                    <Button
+                      data-testid="snapshot-rollback"
+                      onClick={() => setRollbackId(item.snapshot_id)}
+                    >
+                      Откатить
+                    </Button>
+                  )}
                 </div>
               </TableCell>
             </TableRow>

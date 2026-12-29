@@ -28,7 +28,15 @@ export function FieldSelect({
       onValueChange={onValueChange}
       disabled={disabled}
     >
-      <SelectTrigger data-testid={testId} className="min-w-36">
+      <SelectTrigger
+        data-testid={testId}
+        aria-label={
+          placeholder ||
+          options.find((option) => option.value === value)?.label ||
+          testId
+        }
+        className="min-w-36"
+      >
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

@@ -63,6 +63,7 @@ docker compose up --build
 - `tailwind_02_ops_records.png` — тема «Операционный»
 - `tailwind_03_dark_records.png` — тема «Тёмный»
 - `tailwind_04_dark_create.png` — создание справочника в тёмной теме
+- `tailwind_06_ops_create.png` — создание справочника в теме «Операционный»
 - `tailwind_05_viewer.png` — роль viewer
 
 Матрица UI-проверок: [docs/ui-test-matrix.md](docs/ui-test-matrix.md).

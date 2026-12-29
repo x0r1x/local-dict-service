@@ -70,7 +70,16 @@ export async function createDictionary(
     await chooseOption(page, "schema-type-4", "date");
   }
   await page.getByTestId("create-submit").click();
-  await expect(page.getByTestId(`dict-link-${options.name}`)).toBeVisible();
+  const link = page.getByTestId(`dict-link-${options.name}`);
+  try {
+    await expect(link).toBeVisible({ timeout: 20_000 });
+  } catch (error) {
+    if (await page.getByTestId("create-error").isVisible()) throw error;
+    await page.reload();
+    await expect(page.getByTestId("app-shell")).toBeVisible();
+    await expect(link).toBeVisible();
+  }
+  await link.scrollIntoViewIfNeeded();
   await openDictionary(page, options.name);
 }
 

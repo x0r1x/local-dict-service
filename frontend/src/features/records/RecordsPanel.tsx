@@ -55,11 +55,22 @@ export function RecordsPanel({
     string,
     unknown
   > | null>(null);
+  const [editingKey, setEditingKey] = useState<Record<string, string> | null>(
+    null,
+  );
   const savingRef = useRef(false);
+  const loadSeq = useRef(0);
+  const loadRef = useRef<() => Promise<void>>(async () => undefined);
   const pageSize = 10;
   const canWrite = can(me.permissions, "dict.write_records");
   const writable = canWrite && !snapshotId;
   const businessFields = dictionary.fields.filter((field) => !field.system);
+
+  function invalidEffectiveAt() {
+    if (!effectiveAt || !Number.isNaN(Date.parse(effectiveAt))) return false;
+    setError("Некорректная дата действия");
+    return true;
+  }
   const visibleFields = dictionary.historized
     ? dictionary.fields.filter(
         (field) =>
@@ -89,10 +100,13 @@ export function RecordsPanel({
     if (snapshotId) params.set("snapshot_id", String(snapshotId));
     if (asOfMode === "date" && asOfDate) params.set("as_of_date", asOfDate);
     if (asOfMode === "datetime" && asOfDttm) params.set("as_of_dttm", asOfDttm);
+    const seq = ++loadSeq.current;
     const data = await api.listRecords(dictionary.name, params);
+    if (seq !== loadSeq.current) return;
     setRows(data.items);
     setTotal(data.total);
   }
+  loadRef.current = load;
 
   useEffect(() => {
     api
@@ -182,6 +196,9 @@ export function RecordsPanel({
                   step="0.000001"
                   value={asOfDttm}
                   onChange={(e) => setAsOfDttm(e.target.value)}
+                  onInput={(e) =>
+                    setAsOfDttm((e.target as HTMLInputElement).value)
+                  }
                 />
               </label>
             )}
@@ -338,16 +355,22 @@ export function RecordsPanel({
                     variant="secondary"
                     data-testid="record-edit"
                     disabled={!writable}
-                    onClick={() =>
-                      setDraft(
+                    onClick={() => {
+                      const next = Object.fromEntries(
+                        businessFields.map((field) => [
+                          field.name,
+                          String(row[field.name] ?? ""),
+                        ]),
+                      );
+                      setDraft(next);
+                      setEditingKey(
                         Object.fromEntries(
-                          businessFields.map((field) => [
-                            field.name,
-                            String(row[field.name] ?? ""),
-                          ]),
+                          businessFields
+                            .filter((field) => field.primary_key)
+                            .map((field) => [field.name, next[field.name]]),
                         ),
-                      )
-                    }
+                      );
+                    }}
                   >
                     Изменить
                   </Button>
@@ -438,8 +461,7 @@ export function RecordsPanel({
               Дата действия
               <Input
                 data-testid="effective-at"
-                type="datetime-local"
-                step="0.000001"
+                placeholder="ГГГГ-ММ-ДДTчч:мм:сс"
                 disabled={!writable}
                 value={effectiveAt}
                 onChange={(e) => setEffectiveAt(e.target.value)}
@@ -452,6 +474,7 @@ export function RecordsPanel({
               disabled={!writable || saving}
               onClick={() => {
                 if (savingRef.current) return;
+                if (invalidEffectiveAt()) return;
                 savingRef.current = true;
                 setSaving(true);
                 api
@@ -463,7 +486,8 @@ export function RecordsPanel({
                   )
                   .then(() => {
                     setDraft({});
-                    return load();
+                    setEditingKey(null);
+                    return loadRef.current();
                   })
                   .catch((err: Error) => setError(err.message))
                   .finally(() => {
@@ -480,6 +504,18 @@ export function RecordsPanel({
               disabled={!writable || saving}
               onClick={() => {
                 if (savingRef.current) return;
+                if (invalidEffectiveAt()) return;
+                if (
+                  editingKey &&
+                  businessFields.some(
+                    (field) =>
+                      field.primary_key &&
+                      (draft[field.name] || "") !== editingKey[field.name],
+                  )
+                ) {
+                  setError("Первичный ключ нельзя изменить");
+                  return;
+                }
                 savingRef.current = true;
                 setSaving(true);
                 api
@@ -489,7 +525,7 @@ export function RecordsPanel({
                     "изменение",
                     effectiveAt,
                   )
-                  .then(load)
+                  .then(() => loadRef.current())
                   .catch((err: Error) => setError(err.message))
                   .finally(() => {
                     savingRef.current = false;
@@ -505,6 +541,7 @@ export function RecordsPanel({
               disabled={!writable}
               onClick={() => {
                 setDraft({});
+                setEditingKey(null);
                 setEffectiveAt("");
                 setError("");
               }}
@@ -523,9 +560,10 @@ export function RecordsPanel({
           const row = pendingDelete;
           setPendingDelete(null);
           if (!row) return;
+          if (invalidEffectiveAt()) return;
           api
             .deleteRecord(dictionary.name, row, "удаление", effectiveAt)
-            .then(load)
+            .then(() => loadRef.current())
             .catch((err: Error) => setError(err.message));
         }}
       />

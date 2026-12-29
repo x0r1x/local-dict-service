@@ -42,6 +42,7 @@ export function ImportPanel({
     <div className="flex flex-col gap-3">
       <Input
         data-testid="import-file"
+        aria-label="Файл импорта CSV или Excel"
         type="file"
         accept=".csv,.xlsx"
         onChange={(e) => setFile(e.target.files?.[0] || null)}

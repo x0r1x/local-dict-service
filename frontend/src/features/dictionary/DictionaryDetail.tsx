@@ -103,6 +103,18 @@ export function DictionaryDetail({
                 />
                 {can(me.permissions, "dict.schema") && (
                   <Button
+                    variant="secondary"
+                    data-testid="schema-reset"
+                    onClick={() => {
+                      setFields(dictionary.fields);
+                      setError("");
+                    }}
+                  >
+                    Сбросить
+                  </Button>
+                )}
+                {can(me.permissions, "dict.schema") && (
+                  <Button
                     data-testid="save-schema"
                     onClick={async () => {
                       try {

@@ -57,7 +57,10 @@ def parse_moment(value: datetime | str | None, *, default_now: bool = False) -> 
         if default_now:
             return datetime.now(UTC).replace(tzinfo=None)
         raise ValidationError("Не задана дата действия")
-    moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    try:
+        moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValidationError("Некорректная дата действия") from exc
     if moment.tzinfo is not None:
         moment = moment.astimezone(UTC).replace(tzinfo=None)
     return moment
@@ -268,7 +271,9 @@ class Scd2Strategy:
         return ChangeSet(inserts=inserts, updates=updates)
 
     def read_current(self, dictionary: Dictionary, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [row for row in rows if row.get(FLAG_CURRENT) and not row.get(FLAG_DELETED)]
+        # The open version may start in the future; the current view is the state at this moment.
+        now = datetime.now(UTC).replace(tzinfo=None)
+        return self.read_as_of(dictionary, rows, now)
 
     def read_as_of(self, dictionary: Dictionary, rows: list[dict[str, Any]], moment: datetime) -> list[dict[str, Any]]:
         return [row for row in rows if _interval(dictionary, row).contains(moment)]

@@ -10,7 +10,10 @@ export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
-  const [theme, setTheme] = useState(() => localStorage.getItem("dict-theme") || "vitrina");
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem("dict-theme");
+    return saved === "dark" ? "dark" : "ops";
+  });
 
   async function reload() {
     const list = await api.listDictionaries();
@@ -35,7 +38,6 @@ export function WorkspacePage({ me, onLogout }: { me: Me; onLogout: () => void }
         <div className="brand"><span className="brand-mark">С</span>Локальные справочники</div>
         <div className="meta">
           <div className="theme-switch" role="group" aria-label="Вариант оформления">
-            <button className={theme === "vitrina" ? "active" : ""} onClick={() => chooseTheme("vitrina")}>Витрина</button>
             <button className={theme === "ops" ? "active" : ""} onClick={() => chooseTheme("ops")}>Операционный</button>
             <button className={theme === "dark" ? "active" : ""} onClick={() => chooseTheme("dark")}>Тёмный</button>
           </div>

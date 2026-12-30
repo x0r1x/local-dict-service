@@ -24,13 +24,16 @@ class FakeCatalog:
         refuse_open: set[str] | None = None,
         refuse_list: bool = False,
         refuse_create: bool = False,
+        locations: dict[str, str] | None = None,
     ) -> None:
         self.namespaces = list(namespaces)
         self.created: list[str] = []
         self.refuse_open = refuse_open or set()
         self.refuse_list = refuse_list
         self.refuse_create = refuse_create
+        self.locations = locations or {}
         self.list_calls = 0
+        self.table_locations: list[str | None] = []
         self.tables: dict[str, SimpleNamespace] = {}
 
     def __getattr__(self, name: str):
@@ -52,12 +55,18 @@ class FakeCatalog:
         name = namespace[0] if isinstance(namespace, tuple) else str(namespace)
         if name in self.refuse_open or name not in self.namespaces:
             raise PermissionError("denied")
-        return {}
+        location = self.locations.get(name, f"s3a://warehouse/{name}.db")
+        return {"location": location}
 
     def create_table(self, identifier, schema=None, location=None, properties=None):
+        self.table_locations.append(location)
         if self.refuse_create:
             raise PermissionError("denied")
-        raise AssertionError("create_table в этом тесте не нужен")
+        raise _CapturedLocation()
+
+
+class _CapturedLocation(Exception):
+    """Останов после записи location в create_table."""
 
 
 def _store(monkeypatch, catalog: FakeCatalog) -> IcebergDictionaryStore:
@@ -170,6 +179,7 @@ def test_service_sources_forbid_hive_database_ddl():
         "drop_" + "namespace",
         "CREATE " + "DATABASE",
         "CREATE " + "SCHEMA",
+        "ALTER " + "DATABASE",
     )
     hits: list[str] = []
     for root in roots:
@@ -188,12 +198,14 @@ def test_create_database_lives_only_in_hive_init():
     assert "CREATE " + "DATABASE" in text
     assert "dicts" in text
     assert "ops" in text
+    assert "ALTER " + "DATABASE" in text
+    assert "default.db" in text
     others = []
     for path in _walk(REPO / "deploy", (".yml", ".yaml", ".sh", ".env")):
         if path == init_script:
             continue
         body = path.read_text(encoding="utf-8")
-        if "CREATE " + "DATABASE" in body or "CREATE " + "SCHEMA" in body:
+        if "CREATE " + "DATABASE" in body or "CREATE " + "SCHEMA" in body or "ALTER " + "DATABASE" in body:
             others.append(str(path.relative_to(REPO)))
     assert others == []
     product = []
@@ -225,3 +237,113 @@ def test_seed_writes_demo_into_dicts_when_present():
     assert countries.schema == "dicts"
     assert countries.qualified_name == "dicts.countries"
     assert "default" not in {item.schema for item in store.list_dictionaries()}
+
+
+def _dictionary(name: str, schema: str) -> Dictionary:
+    dictionary = Dictionary(
+        name=name,
+        title=name,
+        description="",
+        fields=[FieldSchema("code", FieldType.STRING, primary_key=True, required=True)],
+    )
+    dictionary.schema = schema
+    return dictionary
+
+
+def test_create_table_uses_database_location_from_catalog(monkeypatch):
+    catalog = FakeCatalog(["ops"], locations={"ops": "s3a://warehouse/ops.db"})
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(_CapturedLocation):
+        store.create_dictionary(_dictionary("regions", "ops"), author="admin", comment="create")
+    assert catalog.table_locations == ["s3a://warehouse/ops.db/regions"]
+    assert catalog.table_locations[0] != "s3a://warehouse/ops/regions"
+    assert catalog.table_locations[0] != "s3a://warehouse/dicts/regions"
+
+
+def test_create_in_default_uses_default_db_location(monkeypatch):
+    catalog = FakeCatalog(["default"], locations={"default": "s3a://warehouse/default.db"})
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(_CapturedLocation):
+        store.create_dictionary(_dictionary("regions", "default"), author="admin", comment="create")
+    assert catalog.table_locations == ["s3a://warehouse/default.db/regions"]
+
+
+def test_empty_database_location_is_forbidden(monkeypatch):
+    catalog = FakeCatalog(["dicts"], locations={"dicts": ""})
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(ForbiddenError, match="недоступна"):
+        store.create_dictionary(_dictionary("regions", "dicts"), author="admin", comment="create")
+    assert catalog.table_locations == []
+    assert catalog.created == []
+
+
+def test_purge_accepts_table_location_including_legacy_prefix(monkeypatch):
+    store = _store(monkeypatch, FakeCatalog(["dicts", "ops"]))
+    listed: list[str] = []
+
+    class _Paginator:
+        def paginate(self, Bucket, Prefix):
+            listed.append(Prefix)
+            return [{"Contents": []}]
+
+    class _S3:
+        def get_paginator(self, name):
+            return _Paginator()
+
+        def delete_objects(self, **kwargs):
+            return {}
+
+        def list_objects_v2(self, **kwargs):
+            return {"KeyCount": 0}
+
+    monkeypatch.setattr("dict_service.infrastructure.iceberg.boto3.client", lambda *a, **k: _S3())
+    store._purge_location("countries", "s3a://warehouse/dicts/countries")
+    store._purge_location("regions", "s3a://warehouse/ops.db/regions")
+    assert listed == ["dicts/countries/", "ops.db/regions/"]
+
+
+def test_purge_rejects_foreign_bucket_and_dotdot(monkeypatch):
+    store = _store(monkeypatch, FakeCatalog(["ops"]))
+    with pytest.raises(ValidationError):
+        store._purge_location("regions", "s3a://other-bucket/ops.db/regions")
+    with pytest.raises(ValidationError):
+        store._purge_location("regions", "s3a://warehouse/ops.db/../outside/regions")
+
+
+def test_store_start_does_not_list_or_create_bucket(monkeypatch):
+    calls: list[str] = []
+
+    class _S3:
+        def list_buckets(self):
+            calls.append("list_buckets")
+            return {"Buckets": [{"Name": "warehouse"}]}
+
+        def create_bucket(self, **kwargs):
+            calls.append("create_bucket")
+
+        def head_bucket(self, **kwargs):
+            calls.append("head_bucket")
+            return {}
+
+    catalog = FakeCatalog(["dicts"])
+    monkeypatch.setattr("dict_service.infrastructure.iceberg.boto3.client", lambda *a, **k: _S3())
+    monkeypatch.setattr("dict_service.infrastructure.iceberg.load_catalog", lambda *a, **k: catalog)
+    monkeypatch.setattr("dict_service.infrastructure.iceberg.patch_hive_client", lambda: None)
+    IcebergDictionaryStore(Settings(seed_demo=False))
+    assert "list_buckets" not in calls
+    assert "create_bucket" not in calls
+    source = (REPO / "backend" / "src" / "dict_service" / "infrastructure" / "iceberg.py").read_text(encoding="utf-8")
+    assert "list_buckets" not in source
+    assert "create_bucket" not in source
+
+
+def test_app_compose_uses_dict_service_minio_user():
+    compose = (REPO / "deploy" / "docker-compose.yml").read_text(encoding="utf-8")
+    app_block = compose.split("\n  app:\n", 1)[1]
+    assert "dict-service" in app_block
+    assert "MINIO_ROOT_USER" not in app_block
+    assert "minioadmin" not in app_block
+    env_example = (REPO / "deploy" / ".env.example").read_text(encoding="utf-8")
+    assert "dict-service" in env_example
+    e2e_compose = (REPO / "deploy" / "docker-compose.e2e.yml").read_text(encoding="utf-8")
+    assert "minioadmin" not in e2e_compose

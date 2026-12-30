@@ -3,6 +3,7 @@ import os
 import boto3
 import pytest
 from botocore.client import Config
+from botocore.exceptions import ClientError
 
 from dict_service.application.services import DictionaryService
 from dict_service.config import Settings
@@ -22,15 +23,58 @@ FIELDS = [
 ]
 
 
-def _service() -> DictionaryService:
-    settings = Settings(
+def _service_settings() -> Settings:
+    return Settings(
         hive_uri=os.getenv("HIVE_URI", "thrift://localhost:9083"),
         s3_endpoint=os.getenv("S3_ENDPOINT", "http://localhost:9000"),
+        s3_access_key=os.getenv(
+            "S3_ACCESS_KEY",
+            os.getenv("DICT_SERVICE_S3_ACCESS_KEY", "dict-service"),
+        ),
+        s3_secret_key=os.getenv(
+            "S3_SECRET_KEY",
+            os.getenv("DICT_SERVICE_S3_SECRET_KEY", "dict-service-secret"),
+        ),
         seed_demo=False,
     )
+
+
+def _service() -> DictionaryService:
+    settings = _service_settings()
     store = IcebergDictionaryStore(settings)
     files = TabularFileAdapter()
     return DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+
+
+def _s3(access_key: str, secret_key: str):
+    settings = _service_settings()
+    return boto3.client(
+        "s3",
+        endpoint_url=settings.s3_endpoint,
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        region_name=settings.s3_region,
+        config=Config(s3={"addressing_style": "path"}),
+    )
+
+
+def _dict_service_s3():
+    settings = _service_settings()
+    return _s3(settings.s3_access_key, settings.s3_secret_key)
+
+
+def _root_s3():
+    return _s3(
+        os.getenv("MINIO_ROOT_USER", "minioadmin"),
+        os.getenv("MINIO_ROOT_PASSWORD", "minioadmin"),
+    )
+
+
+def _database_location(service: DictionaryService, schema: str) -> str:
+    props = service._repository._catalog.load_namespace_properties(schema)
+    location = props.get("location") or props.get("LOCATION") or ""
+    assert location
+    return location.rstrip("/")
 
 
 @pytest.fixture(scope="module")
@@ -47,23 +91,14 @@ def _drop(service: DictionaryService, name: str) -> None:
         pass
 
 
-def _prefix_keys(schema: str, name: str) -> list[str]:
-    settings = Settings(
-        hive_uri=os.getenv("HIVE_URI", "thrift://localhost:9083"),
-        s3_endpoint=os.getenv("S3_ENDPOINT", "http://localhost:9000"),
-        seed_demo=False,
-    )
-    client = boto3.client(
-        "s3",
-        endpoint_url=settings.s3_endpoint,
-        aws_access_key_id=settings.s3_access_key,
-        aws_secret_access_key=settings.s3_secret_key,
-        region_name=settings.s3_region,
-        config=Config(s3={"addressing_style": "path"}),
-    )
+def _prefix_keys(location: str) -> list[str]:
+    settings = _service_settings()
+    without_scheme = location.split("://", 1)[-1]
+    bucket, _, prefix = without_scheme.partition("/")
+    client = _dict_service_s3()
     keys: list[str] = []
     paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix=f"{schema}/{name}/"):
+    for page in paginator.paginate(Bucket=bucket or settings.s3_bucket, Prefix=prefix.strip("/") + "/"):
         keys.extend(item["Key"] for item in page.get("Contents", []))
     return keys
 
@@ -94,8 +129,13 @@ def test_create_dictionary_in_ops_and_default(service: DictionaryService) -> Non
     )
     assert created.schema == "ops"
     assert created.qualified_name == f"ops.{ops_name}"
+    ops_location = _database_location(service, "ops")
+    assert created.location == f"{ops_location}/{ops_name}"
+    assert created.location.endswith(f"/{ops_name}")
+    assert "/ops.db/" in created.location
     fetched = service.get_dictionary(ADMIN, ops_name)
     assert fetched.schema == "ops"
+    assert fetched.location == created.location
     in_default = service.create_dictionary(
         ADMIN,
         name=default_name,
@@ -106,6 +146,9 @@ def test_create_dictionary_in_ops_and_default(service: DictionaryService) -> Non
         schema="default",
     )
     assert in_default.schema == "default"
+    default_location = _database_location(service, "default")
+    assert default_location.endswith("/default.db")
+    assert in_default.location == f"{default_location}/{default_name}"
     _drop(service, ops_name)
     _drop(service, default_name)
 
@@ -165,6 +208,9 @@ def test_table_without_dict_schema_property_is_readable(service: DictionaryServi
     loaded = service.get_dictionary(ADMIN, name)
     assert loaded.schema == "dicts"
     assert loaded.qualified_name == f"dicts.{name}"
+    assert loaded.location == f"{store._settings.warehouse_uri.rstrip('/')}/dicts/{name}"
+    store._catalog.load_table(f"dicts.{name}")
+    assert store._catalog.load_table(f"dicts.{name}").location() == loaded.location
     _drop(service, name)
 
 
@@ -198,6 +244,33 @@ def test_delete_purges_schema_prefix(service: DictionaryService) -> None:
         comment="create",
         schema="ops",
     )
-    assert _prefix_keys("ops", name)
+    created = service.get_dictionary(ADMIN, name)
+    assert created.location.endswith(f"/ops.db/{name}")
+    assert _prefix_keys(created.location)
     service.delete_dictionary(ADMIN, name)
-    assert _prefix_keys("ops", name) == []
+    assert _prefix_keys(created.location) == []
+
+
+def test_dict_service_key_cannot_write_outside_allowed_prefix(service: DictionaryService) -> None:
+    client = _dict_service_s3()
+    with pytest.raises(ClientError):
+        client.put_object(Bucket="warehouse", Key="outside-allowed/probe", Body=b"probe")
+    listed = _root_s3().list_objects_v2(Bucket="warehouse", Prefix="outside-allowed/probe")
+    assert listed.get("KeyCount", 0) == 0
+    probe = "dicts.db/probe-dict-service"
+    client.put_object(Bucket="warehouse", Key=probe, Body=b"ok")
+    body = client.get_object(Bucket="warehouse", Key=probe)["Body"].read()
+    assert body == b"ok"
+    client.delete_object(Bucket="warehouse", Key=probe)
+
+
+def test_dict_service_key_cannot_create_or_list_buckets(service: DictionaryService) -> None:
+    client = _dict_service_s3()
+    with pytest.raises(ClientError):
+        client.list_buckets()
+    with pytest.raises(ClientError):
+        client.create_bucket(Bucket="dict-service-should-not-create")
+    buckets = [item["Name"] for item in _root_s3().list_buckets().get("Buckets", [])]
+    assert "warehouse" in buckets
+    assert "dict-service-should-not-create" not in buckets
+    service.list_dictionaries(ADMIN)

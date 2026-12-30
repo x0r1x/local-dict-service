@@ -273,7 +273,9 @@ test("axe панели в обеих темах на широком и узко�
   await expectNoCriticalAxe(page);
   await page.keyboard.press("Escape");
   for (const theme of ["ops", "dark"] as const) {
-    await page.getByTestId(theme === "dark" ? "theme-dark" : "theme-ops").click();
+    await page
+      .getByTestId(theme === "dark" ? "theme-dark" : "theme-ops")
+      .click();
     await page.setViewportSize({ width: 1440, height: 900 });
     await expectNoCriticalAxe(page);
     await page.setViewportSize({ width: 390, height: 844 });

@@ -57,8 +57,16 @@ test("наблюдатель видит причину ограничений и
     "Просмотр, поиск и выгрузка доступны. Изменение записей недоступно.",
   );
   await expect(page.getByTestId("add-record")).toBeDisabled();
+  await expect(page.getByTestId("add-record")).toHaveAttribute(
+    "aria-describedby",
+    "viewer-readonly",
+  );
   await expect(page.getByTestId("delete-dictionary")).toHaveCount(0);
   await expect(page.getByTestId("page-import")).toBeDisabled();
+  await expect(page.getByTestId("page-import")).toHaveAttribute(
+    "aria-describedby",
+    "import-denied",
+  );
   await expect(page.getByTestId("import-denied")).toHaveText(
     "Импорт недоступен для этой роли.",
   );

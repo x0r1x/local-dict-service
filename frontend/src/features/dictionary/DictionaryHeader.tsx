@@ -54,6 +54,7 @@ export function DictionaryHeader({
               variant="secondary"
               data-testid="page-import"
               disabled={!canImport}
+              aria-describedby={canImport ? undefined : "import-denied"}
               onClick={onImport}
             >
               Импорт
@@ -79,6 +80,7 @@ export function DictionaryHeader({
             <Button
               data-testid="add-record"
               disabled={!canWrite}
+              aria-describedby={canWrite ? undefined : "viewer-readonly"}
               onClick={onAdd}
             >
               Добавить запись
@@ -97,6 +99,7 @@ export function DictionaryHeader({
         </div>
         {!canImport && (
           <p
+            id="import-denied"
             data-testid="import-denied"
             className="text-sm text-muted-foreground"
           >

@@ -105,9 +105,15 @@ test("удаление таблицы подтверждается и отмен
   const name = uniqueName("ui_del");
   await createDictionary(page, { name, historized: false });
   await page.getByTestId("delete-dictionary").click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    `Удалить таблицу ${name}?`,
+  );
   await confirmAction(page, false);
   await expect(page.getByTestId(`dict-link-${name}`)).toBeVisible();
   await page.getByTestId("delete-dictionary").click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    `Удалить таблицу ${name}?`,
+  );
   await confirmAction(page, true);
   await expect(page.getByTestId(`dict-link-${name}`)).toHaveCount(0);
 });

@@ -68,6 +68,7 @@ export function DictionaryDetail({
       />
       {!can(me.permissions, "dict.write_records") && (
         <p
+          id="viewer-readonly"
           data-testid="viewer-readonly"
           className="text-sm text-muted-foreground"
         >
@@ -178,7 +179,7 @@ export function DictionaryDetail({
       </Tabs>
       <ConfirmDialog
         open={confirmDelete}
-        title="Удалить таблицу?"
+        title={`Удалить таблицу ${dictionary.title || dictionary.name}?`}
         description="Таблица и её данные будут удалены."
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => {

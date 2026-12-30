@@ -61,6 +61,43 @@ test("узкий экран открывает каталог кнопкой м�
   await expect(page.getByTestId("records-table")).toContainText("RUB");
 });
 
+test("открытый каталог на узком экране не отдаёт фокус скрытой странице", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  await page.getByTestId("catalog-menu").click();
+  await expect(page.getByTestId("catalog-nav")).toBeVisible();
+  await expect(page.locator("#main")).toHaveAttribute("inert", "");
+
+  const hiddenIds = [
+    "record-search",
+    "add-record",
+    "records-table",
+    "record-insert",
+  ];
+  for (let step = 0; step < 40; step += 1) {
+    await page.keyboard.press("Tab");
+    const active = await page.evaluate(() => {
+      const node = document.activeElement as HTMLElement | null;
+      const main = document.getElementById("main");
+      return {
+        id: node?.id || "",
+        testId: node?.getAttribute("data-testid") || "",
+        inMain: Boolean(main && node && (node === main || main.contains(node))),
+      };
+    });
+    expect(active.inMain, JSON.stringify(active)).toBeFalsy();
+    expect(hiddenIds).not.toContain(active.testId);
+    expect(active.id).not.toBe("main");
+  }
+
+  await page.getByTestId("skip-to-content").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#main")).not.toBeFocused();
+  await expect(page.getByTestId("record-search")).not.toBeFocused();
+});
+
 test("меню каталога закрывается по Escape и возвращает фокус", async ({
   page,
 }) => {

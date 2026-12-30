@@ -32,6 +32,9 @@ export function WorkspacePage({
     readFavorites(me.username),
   );
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia("(max-width: 767px)").matches,
+  );
   const [theme, setTheme] = useState(() => {
     const saved = localStorage.getItem("dict-theme");
     return saved === "dark" ? "dark" : "ops";
@@ -53,6 +56,13 @@ export function WorkspacePage({
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const onChange = () => setNarrow(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     if (!catalogOpen) return;
@@ -80,6 +90,7 @@ export function WorkspacePage({
   const crumb = creating
     ? "Новый справочник"
     : current?.title || current?.name || "Каталог";
+  const catalogOverlay = catalogOpen && narrow;
 
   return (
     <div
@@ -131,6 +142,7 @@ export function WorkspacePage({
         <main
           id="main"
           tabIndex={-1}
+          inert={catalogOverlay || undefined}
           className="flex min-h-0 flex-col gap-4 overflow-y-auto p-6 outline-none"
         >
           {error && (

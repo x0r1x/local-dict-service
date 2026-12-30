@@ -113,9 +113,12 @@ test("admin выбирает схему в combobox и создаёт справ
   const body = (await fetched.json()) as {
     schema: string;
     qualified_name: string;
+    location: string;
   };
   expect(body.schema).toBe("ops");
   expect(body.qualified_name).toBe(`ops.${name}`);
+  expect(body.location.endsWith(`/${name}`)).toBeTruthy();
+  expect(body.location).toContain("/ops.db/");
 });
 
 test("демо Страны читается как dicts.countries", async ({ page }) => {

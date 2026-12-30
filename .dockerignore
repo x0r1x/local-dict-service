@@ -1,0 +1,12 @@
+.git
+.github
+.idea
+.vscode
+**/__pycache__
+**/.venv
+**/node_modules
+**/.pytest_cache
+frontend/dist
+*.md
+.env
+**/*.log

@@ -1,0 +1,178 @@
+import { getToken } from "../auth/session";
+import type {
+  Dictionary,
+  DiffResult,
+  FieldSchema,
+  ImportPreview,
+  ImportValidation,
+  RecordPage,
+  Snapshot,
+} from "./types";
+
+const etags = new Map<string, string>();
+
+async function readError(response: Response, fallback: string): Promise<Error> {
+  const payload = await response.json().catch(() => ({ detail: fallback }));
+  return new Error(payload.detail || payload.message || fallback);
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await getToken();
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(path, { ...init, headers });
+  const etag = response.headers.get("ETag");
+  const dictionaryMatch = path.match(/^\/api\/v1\/dictionaries\/([^/?]+)/);
+  if (etag && dictionaryMatch) {
+    etags.set(decodeURIComponent(dictionaryMatch[1]), etag);
+  }
+  if (!response.ok) {
+    throw await readError(response, "Ошибка запроса");
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+async function matchHeaders(name: string): Promise<Record<string, string>> {
+  if (!etags.has(name)) {
+    await request<Dictionary>(`/api/v1/dictionaries/${name}`);
+  }
+  const etag = etags.get(name);
+  return etag ? { "If-Match": etag } : {};
+}
+
+async function mutate<T>(name: string, path: string, init: RequestInit): Promise<T> {
+  const headers = { ...(init.headers as Record<string, string> | undefined), ...(await matchHeaders(name)) };
+  const result = await request<T>(path, { ...init, headers });
+  await request<Dictionary>(`/api/v1/dictionaries/${name}`);
+  return result;
+}
+
+export const api = {
+  listDictionaries: () => request<Dictionary[]>("/api/v1/dictionaries"),
+  getDictionary: (name: string) => request<Dictionary>(`/api/v1/dictionaries/${name}`),
+  createDictionary: (payload: {
+    name: string;
+    title: string;
+    description: string;
+    fields: FieldSchema[];
+    comment: string;
+    historized?: boolean;
+    validity_preset?: string;
+    valid_from_column?: string;
+    valid_to_column?: string;
+  }) =>
+    request<Dictionary>("/api/v1/dictionaries", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  deleteDictionary: (name: string) => mutate<void>(name, `/api/v1/dictionaries/${name}`, { method: "DELETE" }),
+  updateSchema: (name: string, payload: { fields: FieldSchema[]; title?: string; description?: string; comment: string }) =>
+    mutate<Dictionary>(name, `/api/v1/dictionaries/${name}/schema`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  listRecords: (name: string, params: URLSearchParams) =>
+    request<RecordPage>(`/api/v1/dictionaries/${name}/records?${params.toString()}`),
+  insertRecord: (name: string, values: Record<string, unknown>, comment: string, effectiveAt?: string) =>
+    mutate(name, `/api/v1/dictionaries/${name}/records`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values, comment, effective_at: effectiveAt || null }),
+    }),
+  updateRecord: (name: string, values: Record<string, unknown>, comment: string, effectiveAt?: string) =>
+    mutate(name, `/api/v1/dictionaries/${name}/records`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values, comment, effective_at: effectiveAt || null }),
+    }),
+  deleteRecord: (name: string, values: Record<string, unknown>, comment: string, effectiveAt?: string) =>
+    mutate<void>(name, `/api/v1/dictionaries/${name}/records`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values, comment, effective_at: effectiveAt || null }),
+    }),
+  recordHistory: (name: string, key: Record<string, string>, granularity = "version") =>
+    request<Record<string, unknown>[]>(
+      `/api/v1/dictionaries/${name}/records/history?${new URLSearchParams({ ...key, granularity }).toString()}`,
+    ),
+  previewImport: async (name: string, file: File) => {
+    const token = await getToken();
+    const body = new FormData();
+    body.append("file", file);
+    const response = await fetch(`/api/v1/dictionaries/${name}/import/preview`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body,
+    });
+    if (!response.ok) throw await readError(response, "Не удалось разобрать файл");
+    return (await response.json()) as ImportPreview;
+  },
+  validateImport: async (name: string, file: File, mapping: Record<string, string>, mode: string) => {
+    const token = await getToken();
+    const body = new FormData();
+    body.append("file", file);
+    body.append("mapping", JSON.stringify(mapping));
+    body.append("mode", mode);
+    const response = await fetch(`/api/v1/dictionaries/${name}/import/validate`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body,
+    });
+    if (!response.ok) throw await readError(response, "Ошибка проверки импорта");
+    return (await response.json()) as ImportValidation;
+  },
+  commitImport: async (
+    name: string,
+    file: File,
+    mapping: Record<string, string>,
+    mode: string,
+    comment: string,
+    effectiveAt?: string,
+  ) => {
+    const token = await getToken();
+    const body = new FormData();
+    body.append("file", file);
+    body.append("mapping", JSON.stringify(mapping));
+    body.append("mode", mode);
+    body.append("comment", comment);
+    if (effectiveAt) body.append("effective_at", effectiveAt);
+    const response = await fetch(`/api/v1/dictionaries/${name}/import/commit`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, ...(await matchHeaders(name)) },
+      body,
+    });
+    if (!response.ok) {
+      throw await readError(response, "Импорт отклонён");
+    }
+    await request<Dictionary>(`/api/v1/dictionaries/${name}`);
+    return (await response.json()) as ImportValidation;
+  },
+  exportRecords: async (name: string, fmt: "csv" | "xlsx") => {
+    const token = await getToken();
+    const response = await fetch(`/api/v1/dictionaries/${name}/export?fmt=${fmt}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw await readError(response, "Не удалось выгрузить файл");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${name}.${fmt}`;
+    link.click();
+    URL.revokeObjectURL(url);
+  },
+  listSnapshots: (name: string) => request<Snapshot[]>(`/api/v1/dictionaries/${name}/snapshots`),
+  diff: (name: string, left: string, right: string) =>
+    request<DiffResult>(`/api/v1/dictionaries/${name}/diff?left=${left}&right=${right}`),
+  rollback: (name: string, snapshot_id: string, comment: string) =>
+    mutate<Snapshot>(name, `/api/v1/dictionaries/${name}/rollback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ snapshot_id, comment }),
+    }),
+};

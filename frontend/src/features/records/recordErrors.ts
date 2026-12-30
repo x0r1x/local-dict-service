@@ -1,10 +1,5 @@
 import type { FieldSchema } from "../../shared/api/types";
 
-export type RecordFieldError = {
-  field: string;
-  message: string;
-};
-
 const REQUIRED = /^Поле (\S+) обязательно$/;
 const TYPED = /^Поле (\S+):/;
 const UNIQUE = /^Значение поля (\S+) должно быть уникальным$/;
@@ -15,7 +10,16 @@ export function fieldCaption(field: FieldSchema) {
 }
 
 export function requiredFieldMessage(field: FieldSchema) {
-  return `Поле ${field.name} обязательно`;
+  return `Поле «${fieldCaption(field)}» обязательно.`;
+}
+
+export function invalidDateMessage(field: FieldSchema) {
+  return `Поле «${fieldCaption(field)}»: укажите дату в формате ДД.ММ.ГГГГ.`;
+}
+
+function captionFor(fields: FieldSchema[], name: string) {
+  const field = fields.find((item) => item.name === name);
+  return field ? fieldCaption(field) : name;
 }
 
 export function mapSaveError(
@@ -26,16 +30,32 @@ export function mapSaveError(
   const fieldErrors: Record<string, string> = {};
 
   const required = REQUIRED.exec(message);
-  if (required && names.has(required[1])) fieldErrors[required[1]] = message;
+  if (required && names.has(required[1])) {
+    fieldErrors[required[1]] = requiredFieldMessage(
+      fields.find((field) => field.name === required[1])!,
+    );
+  }
 
   const typed = TYPED.exec(message);
-  if (typed && names.has(typed[1])) fieldErrors[typed[1]] = message;
+  if (typed && names.has(typed[1])) {
+    fieldErrors[typed[1]] = message.replace(
+      typed[1],
+      captionFor(fields, typed[1]),
+    );
+  }
 
   const unique = UNIQUE.exec(message);
-  if (unique && names.has(unique[1])) fieldErrors[unique[1]] = message;
+  if (unique && names.has(unique[1])) {
+    fieldErrors[unique[1]] = message.replace(
+      unique[1],
+      captionFor(fields, unique[1]),
+    );
+  }
 
   const key = KEY.exec(message);
-  if (key && names.has(key[1])) fieldErrors[key[1]] = message;
+  if (key && names.has(key[1])) {
+    fieldErrors[key[1]] = message.replace(key[1], captionFor(fields, key[1]));
+  }
 
   if (
     message.includes("первичным ключом") ||
@@ -47,8 +67,8 @@ export function mapSaveError(
   }
 
   if (
-    message.includes("дата") ||
-    message.includes("Дата") ||
+    message.includes("дата действия") ||
+    message.includes("Дата действия") ||
     message.includes("меткой")
   ) {
     fieldErrors["effective-at"] = message;

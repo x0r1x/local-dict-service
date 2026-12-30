@@ -27,6 +27,7 @@ export function RecordPanel({
   fieldErrors,
   summaryErrors,
   onDraft,
+  onDateInvalid,
   onEffectiveAt,
   onSave,
   onCloseRequest,
@@ -43,12 +44,14 @@ export function RecordPanel({
   fieldErrors: Record<string, string>;
   summaryErrors: string[];
   onDraft: (name: string, value: string) => void;
+  onDateInvalid: (name: string, invalid: boolean) => void;
   onEffectiveAt: (value: string) => void;
   onSave: () => void;
   onCloseRequest: () => void;
 }) {
   const summaryRef = useRef<HTMLDivElement>(null);
   const lockKey = mode === "edit";
+  const wasOpen = useRef(false);
 
   useEffect(() => {
     if (!open || summaryErrors.length === 0) return;
@@ -56,14 +59,20 @@ export function RecordPanel({
   }, [open, summaryErrors]);
 
   useEffect(() => {
-    if (!open || summaryErrors.length > 0) return;
+    if (!open) {
+      wasOpen.current = false;
+      return;
+    }
+    if (wasOpen.current) return;
+    wasOpen.current = true;
+    if (summaryErrors.length > 0) return;
     const first = fields.find((field) => !(lockKey && field.primary_key));
     if (!first) return;
     const timer = window.setTimeout(() => {
       document.getElementById(`field-${first.name}`)?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [open, mode, fields, lockKey, summaryErrors.length]);
+  }, [open, mode, lockKey]);
 
   return (
     <Sheet
@@ -76,6 +85,7 @@ export function RecordPanel({
         className="flex w-full flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full sm:max-w-xl"
         data-testid="record-panel"
         showCloseButton={false}
+        onCloseAutoFocus={(event) => event.preventDefault()}
       >
         <SheetHeader className="flex-row items-center justify-between border-b border-border">
           <div>
@@ -83,14 +93,13 @@ export function RecordPanel({
               {mode === "create" ? "Новая запись" : "Запись"}
             </SheetTitle>
             <SheetDescription>
-              {mode === "edit"
-                ? "Изменение сохраняется в текущем состоянии справочника."
-                : "Таблица остаётся на месте, пока открыта панель."}
+              Звёздочка отмечает обязательное поле.
             </SheetDescription>
           </div>
           <Button
             variant="ghost"
             data-testid="record-panel-close"
+            disabled={saving}
             onClick={onCloseRequest}
           >
             Закрыть
@@ -144,16 +153,9 @@ export function RecordPanel({
                 </ul>
               </div>
             )}
-            {!writable && (
-              <p
-                data-testid="record-panel-readonly"
-                className="text-sm text-muted-foreground"
-              >
-                Изменение записей недоступно для этой роли.
-              </p>
-            )}
             {fields.map((field) => {
               const locked = lockKey && field.primary_key;
+              const required = field.required || field.primary_key;
               const error = fieldErrors[field.name];
               const describedBy = [
                 locked ? `field-${field.name}-hint` : "",
@@ -168,7 +170,7 @@ export function RecordPanel({
                     className="text-sm font-medium"
                   >
                     {fieldCaption(field)}
-                    {field.required || field.primary_key ? " *" : ""}
+                    {required ? " *" : ""}
                   </label>
                   {field.type === "date" ? (
                     <DateField
@@ -178,6 +180,10 @@ export function RecordPanel({
                       describedBy={describedBy || undefined}
                       value={draft[field.name] || ""}
                       onChange={(value) => onDraft(field.name, value)}
+                      onInvalidChange={(invalid) =>
+                        onDateInvalid(field.name, invalid)
+                      }
+                      showLocalError={!error}
                     />
                   ) : (
                     <Input
@@ -185,6 +191,8 @@ export function RecordPanel({
                       data-testid={`field-${field.name}`}
                       maxLength={field.type === "string" ? 1000 : undefined}
                       disabled={!writable || locked}
+                      required={required}
+                      aria-required={required || undefined}
                       aria-invalid={Boolean(error) || undefined}
                       aria-describedby={describedBy || undefined}
                       value={draft[field.name] || ""}
@@ -256,16 +264,18 @@ export function RecordPanel({
               type="button"
               variant="secondary"
               data-testid="record-cancel"
+              disabled={saving}
               onClick={onCloseRequest}
             >
               Отмена
             </Button>
             <Button
               type="submit"
+              className="min-w-28"
               data-testid={mode === "create" ? "record-insert" : "record-save"}
               disabled={!writable || saving}
             >
-              {saving ? "Сохранение…" : "Сохранить"}
+              Сохранить
             </Button>
           </SheetFooter>
         </form>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "../../shared/api/client";
 import type { Dictionary, Me } from "../../shared/api/types";
@@ -17,7 +17,11 @@ import { DateTimeField } from "../../shared/ui/date-time-field";
 import { FieldSelect } from "../../shared/ui/field-select";
 import { Input } from "../../shared/ui/input";
 import { RecordPanel } from "./RecordPanel";
-import { mapSaveError, requiredFieldMessage } from "./recordErrors";
+import {
+  invalidDateMessage,
+  mapSaveError,
+  requiredFieldMessage,
+} from "./recordErrors";
 import {
   Popover,
   PopoverContent,
@@ -90,6 +94,10 @@ export function RecordsPanel({
   const [deleteEffectiveAt, setDeleteEffectiveAt] = useState("");
   const [bulkEffectiveAt, setBulkEffectiveAt] = useState("");
   const initialDraft = useRef("");
+  const invalidDates = useRef<Record<string, boolean>>({});
+  const openerRef = useRef<HTMLElement | null>(null);
+  const saveSeq = useRef(0);
+  const panelSession = useRef(0);
   const [density, setDensity] = useState<"comfortable" | "compact">(() =>
     localStorage.getItem("dict-density") === "compact"
       ? "compact"
@@ -112,7 +120,10 @@ export function RecordsPanel({
   const pageSize = 10;
   const canWrite = can(me.permissions, "dict.write_records");
   const writable = canWrite && !snapshotId;
-  const businessFields = dictionary.fields.filter((field) => !field.system);
+  const businessFields = useMemo(
+    () => dictionary.fields.filter((field) => !field.system),
+    [dictionary.fields],
+  );
 
   const timeZone = getBusinessTimezone();
 
@@ -127,11 +138,38 @@ export function RecordsPanel({
   }
 
   function draftSignature(values: Record<string, string>, moment: string) {
-    return JSON.stringify({ values, moment });
+    const normalized = Object.fromEntries(
+      businessFields.map((field) => [field.name, values[field.name] || ""]),
+    );
+    return JSON.stringify({ values: normalized, moment });
   }
 
   function panelDirty() {
-    return draftSignature(draft, effectiveAt) !== initialDraft.current;
+    return (
+      draftSignature(draft, effectiveAt) !== initialDraft.current ||
+      Object.values(invalidDates.current).some(Boolean)
+    );
+  }
+
+  function rememberOpener(fallbackTestId: string) {
+    const active = document.activeElement;
+    openerRef.current =
+      active instanceof HTMLElement && active !== document.body
+        ? active
+        : document.querySelector<HTMLElement>(
+            `[data-testid="${fallbackTestId}"]`,
+          );
+  }
+
+  function restoreOpener() {
+    const opener = openerRef.current;
+    window.setTimeout(() => {
+      if (opener && document.contains(opener)) opener.focus();
+      else
+        document
+          .querySelector<HTMLElement>('[data-testid="add-record"]')
+          ?.focus();
+    }, 0);
   }
 
   function showPanelErrors(message: string) {
@@ -141,6 +179,7 @@ export function RecordsPanel({
   }
 
   function closePanel() {
+    panelSession.current += 1;
     setPanelOpen(false);
     setDraft({});
     setEditingKey(null);
@@ -148,9 +187,12 @@ export function RecordsPanel({
     setFieldErrors({});
     setSummaryErrors([]);
     setConfirmDiscard(false);
+    invalidDates.current = {};
+    restoreOpener();
   }
 
   function requestClosePanel() {
+    if (savingRef.current) return;
     if (panelDirty()) {
       setConfirmDiscard(true);
       return;
@@ -160,18 +202,25 @@ export function RecordsPanel({
 
   function openCreatePanel() {
     if (!writable) return;
+    rememberOpener("add-record");
+    panelSession.current += 1;
     setPanelMode("create");
     setDraft({});
     setEditingKey(null);
     setEffectiveAt("");
     setFieldErrors({});
     setSummaryErrors([]);
+    setError("");
+    invalidDates.current = {};
     initialDraft.current = draftSignature({}, "");
     setPanelOpen(true);
   }
 
-  function openEditPanel(row: Record<string, unknown>) {
+  function openEditPanel(row: Record<string, unknown>, opener?: HTMLElement) {
     if (!writable) return;
+    if (opener) openerRef.current = opener;
+    else rememberOpener("record-actions");
+    panelSession.current += 1;
     const next = Object.fromEntries(
       businessFields.map((field) => [
         field.name,
@@ -192,6 +241,8 @@ export function RecordsPanel({
     setEffectiveAt("");
     setFieldErrors({});
     setSummaryErrors([]);
+    setError("");
+    invalidDates.current = {};
     initialDraft.current = draftSignature(next, "");
     setPanelOpen(true);
   }
@@ -276,6 +327,7 @@ export function RecordsPanel({
     setTotal(data.total);
     setSelectedKeys([]);
     setOpenActions(null);
+    setError("");
   }
   loadRef.current = load;
 
@@ -718,8 +770,12 @@ export function RecordsPanel({
                         data-testid="record-edit"
                         disabled={!writable}
                         onClick={() => {
+                          const actions =
+                            document.querySelectorAll<HTMLElement>(
+                              '[data-testid="record-actions"]',
+                            )[index];
                           setOpenActions(null);
-                          openEditPanel(row);
+                          openEditPanel(row, actions);
                         }}
                       >
                         Изменить
@@ -808,12 +864,19 @@ export function RecordsPanel({
         onDraft={(name, value) =>
           setDraft((current) => ({ ...current, [name]: value }))
         }
+        onDateInvalid={(name, invalid) => {
+          invalidDates.current = { ...invalidDates.current, [name]: invalid };
+        }}
         onEffectiveAt={setEffectiveAt}
         onCloseRequest={requestClosePanel}
         onSave={() => {
           if (savingRef.current || !writable) return;
           const nextErrors: Record<string, string> = {};
           for (const field of businessFields) {
+            if (invalidDates.current[field.name]) {
+              nextErrors[field.name] = invalidDateMessage(field);
+              continue;
+            }
             if (
               (field.required || field.primary_key) &&
               !(draft[field.name] || "").trim()
@@ -829,6 +892,8 @@ export function RecordsPanel({
             setSummaryErrors([...new Set(Object.values(nextErrors))]);
             return;
           }
+          const session = panelSession.current;
+          const seq = ++saveSeq.current;
           savingRef.current = true;
           setSaving(true);
           setFieldErrors({});
@@ -850,12 +915,21 @@ export function RecordsPanel({
                 );
           request
             .then(() => {
+              if (seq !== saveSeq.current || session !== panelSession.current)
+                return;
               closePanel();
               toast.success("Запись сохранена");
-              return loadRef.current();
+              return loadRef
+                .current()
+                .catch((err: Error) => setError(err.message));
             })
-            .catch((err: Error) => showPanelErrors(err.message))
+            .catch((err: Error) => {
+              if (seq !== saveSeq.current || session !== panelSession.current)
+                return;
+              showPanelErrors(err.message);
+            })
             .finally(() => {
+              if (seq !== saveSeq.current) return;
               savingRef.current = false;
               setSaving(false);
             });

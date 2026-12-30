@@ -144,6 +144,94 @@ test("панель записи проходит axe в обеих темах и
   expect(box?.width ?? 0).toBeGreaterThan(300);
 });
 
+test("посимвольный ввод не уводит фокус с текущего поля", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await openCreatePanel(page);
+  await page.getByTestId("field-name").click();
+  await page.getByTestId("field-name").pressSequentially("Армения");
+  await expect(page.getByTestId("field-name")).toBeFocused();
+  await expect(page.getByTestId("field-name")).toHaveValue("Армения");
+  await closeRecordPanel(page);
+
+  await openDictionary(page, "products");
+  await openCreatePanel(page);
+  await page.getByTestId("effective-at").click();
+  await page.getByTestId("effective-at").pressSequentially("10.06.2024 08:00");
+  await expect(page.getByTestId("effective-at")).toBeFocused();
+  await expect(page.getByTestId("effective-at")).toHaveValue(
+    "10.06.2024 08:00",
+  );
+  await closeRecordPanel(page);
+});
+
+test("неверная дата блокирует сохранение и закрытие спрашивает подтверждение", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_date");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("D-1");
+  await page.getByTestId("field-name").fill("Дата");
+  await page.getByTestId("field-released").pressSequentially("not-a-date");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await expect(page.getByTestId("records-table")).not.toContainText("D-1");
+  await expect(page.getByTestId("field-released-error")).toContainText(
+    "ДД.ММ.ГГГГ",
+  );
+  await page.getByTestId("record-cancel").click();
+  await expect(page.getByTestId("confirm-accept")).toBeVisible();
+  await page.getByTestId("confirm-cancel").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await closeRecordPanel(page);
+});
+
+test("во время сохранения панель не закрывается", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_save");
+  await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
+  await page.route(`**/api/v1/dictionaries/${name}/records`, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.getByTestId("field-code").fill("S-1");
+  await page.getByTestId("field-name").fill("Ждём");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("record-insert")).toBeDisabled();
+  await page.getByTestId("record-cancel").click({ force: true });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await expect(page.getByTestId("records-table")).toContainText("S-1");
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+  await page.unroute(`**/api/v1/dictionaries/${name}/records`);
+});
+
+test("после закрытия фокус возвращается на кнопку открытия", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await page.getByTestId("add-record").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await page.getByTestId("record-cancel").click();
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+  await expect(page.getByTestId("add-record")).toBeFocused();
+
+  await page.getByTestId("record-actions").first().click();
+  await page.getByTestId("record-edit").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await page.getByTestId("record-cancel").click();
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+  await expect(page.getByTestId("record-actions").first()).toBeFocused();
+});
+
 test("клавиатура удерживает фокус в панели и закрывает чистую форму", async ({
   page,
 }) => {

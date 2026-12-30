@@ -100,6 +100,13 @@ test("создание записи проверяет обязательнос�
   await page.getByTestId("field-active").fill("maybe");
   await page.getByTestId("field-released").fill("not-a-date");
   await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await expect(page.getByTestId("field-released-error")).toContainText(
+    "ДД.ММ.ГГГГ",
+  );
+
+  await page.getByTestId("field-released").fill("2024-06-10");
+  await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("record-error-summary")).toContainText(
     "некорректное значение",
   );

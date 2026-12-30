@@ -1,30 +1,23 @@
 # Навыки агентов
 
-Пакеты в репозиторий не копируются. Нужны плагины на уровне аккаунта Cursor:
+Копии навыков и лицензий пакетов в репозитории нет. Файлы ролей ссылаются на навыки по имени, например `superpowers:test-driven-development` и `ponytail-review`.
 
-- Superpowers: [obra/superpowers](https://github.com/obra/superpowers), `v7.1.0` или новее.
-- Ponytail: [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), `v5.4.0` или новее.
+`.cursor/rules/ponytail.mdc` скопирован без правок из DietrichGebert/ponytail `v5.4.0`, коммит `4b36f09c2754e7663f93afe1ee8b79b684e59356`, лицензия MIT.
 
-## Установка
+## Superpowers
 
-В чате агента Cursor:
+- Что: плагин Cursor Marketplace `obra/superpowers`, навыки Superpowers.
+- Версия: `v7.1.0` или новее.
+- Кто ставит: владелец.
+- Как: в чате агента Cursor `/add-plugin superpowers`, либо найти Superpowers в маркетплейсе и установить для аккаунта.
 
-```text
-/add-plugin superpowers
-```
+## Ponytail
 
-Либо найти Superpowers в маркетплейсе плагинов и установить для аккаунта (user scope).
+- Что: личные навыки владельца `ponytail-review`, `ponytail-audit` и `ponytail-debt`, синхронизированные в облако.
+- Версия: [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) `v5.4.0` или новее.
+- Как: положить эти навыки в `~/.cursor/skills/` и включить Settings → Agents → Sync Skills for Cloud Agents.
 
-Ponytail установить для аккаунта из маркетплейса Cursor, если плагин там есть. Официальный путь Cursor в `INSTALL.md` пакета — хуки:
-
-```bash
-git clone --branch v5.4.0 https://github.com/DietrichGebert/ponytail
-node ponytail/scripts/cursor-hooks.js install
-```
-
-Хуки пишутся в `~/.cursor/hooks.json`. Облачный агент `sessionStart` не запускает; короткое правило репозитория `.cursor/rules/ponytail.mdc` задаёт лестницу и уровень full. Навыки `ponytail-review`, `ponytail-audit` и `ponytail-debt` должны быть доступны из установленного плагина или навыков аккаунта.
-
-После установки открыть новый агент: уже запущенная облачная ВМ держит версии плагинов, с которыми стартовала.
+Облачные агенты не копируют `~/.agents/skills`. Уже запущенный агент держит версии плагинов, с которыми стартовал. После установки или синхронизации нужен новый агент.
 
 ## Если навык недоступен
 

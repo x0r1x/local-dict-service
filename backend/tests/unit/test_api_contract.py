@@ -1,6 +1,8 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from dict_service.application.services import DictionaryService
+from dict_service.domain.errors import PreconditionError
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType
 from dict_service.infrastructure.files import TabularFileAdapter
 from dict_service.infrastructure.keycloak import FakeTokenValidator
@@ -111,11 +113,32 @@ def test_snapshotless_dictionary_is_listed_and_deleted() -> None:
     assert missing.status_code == 428
     stale = client.delete("/api/v1/dictionaries/blank", headers={**headers, "If-Match": '"9"'})
     assert stale.status_code == 412
+    store.tables["blank"].current_snapshot_id = 17
+    raced = client.delete("/api/v1/dictionaries/blank", headers={**headers, "If-Match": '"0"'})
+    assert raced.status_code == 412
+    store.tables["blank"].current_snapshot_id = None
     deleted = client.delete("/api/v1/dictionaries/blank", headers={**headers, "If-Match": '"0"'})
     assert deleted.status_code == 204
     assert client.get("/api/v1/dictionaries/blank", headers=headers).status_code == 404
     listed_after = client.get("/api/v1/dictionaries", headers=headers)
     assert all(item["name"] != "blank" for item in listed_after.json())
+
+
+def test_absent_snapshot_marker_is_rechecked_before_write() -> None:
+    store = InMemoryDictionaryStore()
+    store.tables["blank"] = Dictionary(
+        name="blank",
+        title="Пустой",
+        description="",
+        fields=[FieldSchema("code", FieldType.STRING, required=True, primary_key=True, field_id=1)],
+        current_snapshot_id=None,
+        record_count=0,
+    )
+    store.rows["blank"] = []
+    store.tables["blank"].current_snapshot_id = 3
+    with pytest.raises(PreconditionError):
+        with store.exclusive_write("blank", "absent"):
+            raise AssertionError("write must not start")
 
 
 def test_schema_if_match_conflict() -> None:

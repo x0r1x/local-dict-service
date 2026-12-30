@@ -1,5 +1,12 @@
 import { expect, test } from "./fixtures";
-import { confirmAction, createDictionary, login, uniqueName } from "./helpers";
+import {
+  confirmAction,
+  createDictionary,
+  createSnapshotlessDictionary,
+  login,
+  openDictionary,
+  uniqueName,
+} from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await login(page, "admin", "admin");
@@ -60,8 +67,12 @@ test("пустой справочник виден в каталоге и уда
   page,
 }) => {
   const name = uniqueName("ui_empty");
-  await createDictionary(page, { name, historized: false });
+  createSnapshotlessDictionary(name);
+  await page.reload();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.getByTestId("catalog-search").fill(name);
   await expect(page.getByTestId(`dict-link-${name}`)).toBeVisible();
+  await openDictionary(page, name);
   await expect(page.getByTestId("records-empty")).toHaveText(
     "В справочнике пока нет записей.",
   );

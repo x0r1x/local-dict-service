@@ -45,6 +45,39 @@ export function uniqueName(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000)}`;
 }
 
+export function createSnapshotlessDictionary(name: string) {
+  const script = `
+from dict_service.config import Settings
+from dict_service.domain.models import FieldSchema, FieldType
+from dict_service.infrastructure.iceberg import IcebergDictionaryStore
+
+settings = Settings(seed_demo=False)
+store = IcebergDictionaryStore(settings)
+ident = store._ident(${JSON.stringify(name)})
+try:
+    store._catalog.drop_table(ident)
+except Exception:
+    pass
+store._catalog.create_table(
+    ident,
+    schema=store._schema([
+        FieldSchema("code", FieldType.STRING, required=True, primary_key=True),
+        FieldSchema("name", FieldType.STRING, required=True),
+    ]),
+    location=f"{settings.warehouse_uri.rstrip('/')}/{settings.dict_namespace}/${name}",
+    properties={"dict.title": "Без снимка", "format-version": "2"},
+)
+`;
+  execFileSync("uv", ["run", "python", "-c", script], {
+    cwd: path.resolve("..", "backend"),
+    env: {
+      ...process.env,
+      HIVE_URI: process.env.HIVE_URI || "thrift://localhost:9083",
+      S3_ENDPOINT: process.env.S3_ENDPOINT || "http://localhost:9000",
+    },
+  });
+}
+
 export async function createDictionary(
   page: Page,
   options: {

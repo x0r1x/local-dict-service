@@ -187,8 +187,36 @@ def test_snapshotless_table_is_listed_and_purged(service: DictionaryService) -> 
     assert current.current_snapshot_id is None
     assert current.record_count == 0
     assert _prefix_keys(name)
-    service.delete_dictionary(ADMIN, name, current.current_snapshot_id)
-    with pytest.raises(NotFoundError):
-        service.get_dictionary(ADMIN, name)
-    assert all(item.name != name for item in service.list_dictionaries(ADMIN))
+
+    from fastapi.testclient import TestClient
+
+    from dict_service.infrastructure.keycloak import FakeTokenValidator
+    from dict_service.main import create_app
+
+    client = TestClient(
+        create_app(
+            dictionary_service=service,
+            identity_provider=FakeTokenValidator(
+                {"admin-token": {"preferred_username": "admin", "realm_access": {"roles": ["admin"]}}}
+            ),
+        )
+    )
+    headers = {"Authorization": "Bearer admin-token"}
+    fetched = client.get(f"/api/v1/dictionaries/{name}", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.headers["etag"] == '"0"'
+    assert client.delete(f"/api/v1/dictionaries/{name}", headers=headers).status_code == 428
+    assert (
+        client.delete(
+            f"/api/v1/dictionaries/{name}", headers={**headers, "If-Match": '"9"'}
+        ).status_code
+        == 412
+    )
+    deleted = client.delete(
+        f"/api/v1/dictionaries/{name}", headers={**headers, "If-Match": '"0"'}
+    )
+    assert deleted.status_code == 204
+    assert client.get(f"/api/v1/dictionaries/{name}", headers=headers).status_code == 404
+    listed_after = client.get("/api/v1/dictionaries", headers=headers)
+    assert all(item["name"] != name for item in listed_after.json())
     assert _prefix_keys(name) == []

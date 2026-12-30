@@ -1,6 +1,6 @@
 import json
 from datetime import date, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 
@@ -37,13 +37,17 @@ def _dictionary_etag(item: Dictionary) -> str:
     return str(item.current_snapshot_id)
 
 
-def _require_match(service: DictionaryService, principal: Principal, name: str, if_match: str | None) -> int | None:
+def _require_match(
+    service: DictionaryService, principal: Principal, name: str, if_match: str | None
+) -> int | Literal["absent"]:
     if not if_match:
         raise PreconditionRequiredError("Требуется заголовок If-Match с ETag текущего снимка")
     current = service.get_dictionary(principal, name)
     expected = if_match.strip().strip('"')
     if expected != _dictionary_etag(current):
         raise PreconditionError()
+    if current.current_snapshot_id is None:
+        return "absent"
     return current.current_snapshot_id
 
 

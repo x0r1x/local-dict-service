@@ -24,11 +24,18 @@ test("заголовок страницы держит главное дейст
   await expect(page.getByTestId("page-history")).toBeVisible();
   await expect(page.getByTestId("page-import")).toBeEnabled();
   await expect(page.getByTestId("export-csv")).toBeVisible();
+  await expect(page.getByTestId("export-xlsx")).toBeVisible();
   await expect(page.getByTestId("delete-dictionary")).toBeEnabled();
   await page.getByTestId("add-record").click();
   await expect(page.getByTestId("field-code")).toBeFocused();
   await page.getByTestId("page-history").click();
   await expect(page.getByTestId("history-current")).toBeVisible();
+  await page.getByTestId("add-record").click();
+  await expect(page.getByTestId("tab-records")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByTestId("field-code")).toBeFocused();
 });
 
 test("узкий экран сохраняет действия заголовка", async ({ page }) => {
@@ -36,6 +43,7 @@ test("узкий экран сохраняет действия заголовк
   await login(page, "admin", "admin");
   await openDictionary(page, "countries");
   await expect(page.getByTestId("add-record")).toBeVisible();
+  await expect(page.getByTestId("export-xlsx")).toBeVisible();
   await expect(page.getByTestId("delete-dictionary")).toBeVisible();
   await expect(page.getByTestId("records-table")).toBeVisible();
 });
@@ -55,6 +63,7 @@ test("наблюдатель видит причину ограничений и
     "Импорт недоступен для этой роли.",
   );
   await expect(page.getByTestId("export-csv")).toBeVisible();
+  await expect(page.getByTestId("export-xlsx")).toBeVisible();
 });
 
 test("редактор не видит удаление таблицы", async ({ page }) => {

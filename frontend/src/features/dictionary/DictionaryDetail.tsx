@@ -48,13 +48,21 @@ export function DictionaryDetail({
         onAdd={() => {
           setTab("records");
           const first = dictionary.fields.find((field) => !field.system);
-          requestAnimationFrame(() => {
-            document
-              .querySelector<HTMLElement>(
-                `[data-testid="field-${first?.name || "code"}"]`,
-              )
-              ?.focus();
-          });
+          const testId = `field-${first?.name || "code"}`;
+          const started = Date.now();
+          const focusField = () => {
+            const field = document.querySelector<HTMLElement>(
+              `[data-testid="${testId}"]`,
+            );
+            if (field) {
+              field.focus();
+              return;
+            }
+            if (Date.now() - started < 2000) {
+              requestAnimationFrame(focusField);
+            }
+          };
+          requestAnimationFrame(focusField);
         }}
         onDelete={() => setConfirmDelete(true)}
       />

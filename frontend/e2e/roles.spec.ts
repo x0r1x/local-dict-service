@@ -4,6 +4,7 @@ import { login, openDictionary, users } from "./helpers";
 test("admin видит создание, удаление, схему и откат", async ({ page }) => {
   await login(page, users.admin.username, users.admin.password);
   await expect(page.getByTestId("create-dictionary")).toBeEnabled();
+  await expect(page.getByTestId("create-denied")).toHaveCount(0);
   await openDictionary(page, "products");
   await expect(page.getByTestId("delete-dictionary")).toBeEnabled();
   await expect(page.getByTestId("tab-import")).toBeEnabled();
@@ -19,6 +20,13 @@ test("user может менять записи и импорт, но не со�
 }) => {
   await login(page, users.user.username, users.user.password);
   await expect(page.getByTestId("create-dictionary")).toBeDisabled();
+  await expect(page.getByTestId("create-denied")).toHaveText(
+    "Создание справочника недоступно для этой роли.",
+  );
+  await expect(page.getByTestId("create-dictionary")).toHaveAttribute(
+    "aria-describedby",
+    "create-denied",
+  );
   await openDictionary(page, "products");
   await expect(page.getByTestId("delete-dictionary")).toHaveCount(0);
   await expect(page.getByTestId("tab-import")).toBeEnabled();
@@ -32,13 +40,22 @@ test("user может менять записи и импорт, но не со�
 test("viewer видит отключённые действия записи", async ({ page }) => {
   await login(page, users.viewer.username, users.viewer.password);
   await expect(page.getByTestId("create-dictionary")).toBeDisabled();
+  await expect(page.getByTestId("create-denied")).toHaveText(
+    "Создание справочника недоступно для этой роли.",
+  );
+  await expect(page.getByTestId("create-dictionary")).toHaveAttribute(
+    "aria-describedby",
+    "create-denied",
+  );
   await openDictionary(page, "products");
   await expect(page.getByTestId("delete-dictionary")).toHaveCount(0);
   await expect(page.getByTestId("tab-import")).toBeDisabled();
   await expect(page.getByTestId("record-edit").first()).toBeDisabled();
   await expect(page.getByTestId("record-delete").first()).toBeDisabled();
   await expect(page.getByTestId("record-insert")).toBeDisabled();
-  await expect(page.getByTestId("viewer-readonly")).toBeVisible();
+  await expect(page.getByTestId("viewer-readonly")).toHaveText(
+    "Просмотр, поиск и выгрузка доступны. Изменение записей недоступно.",
+  );
 });
 
 test("viewer получает понятный 403 при прямой записи через API", async ({

@@ -27,6 +27,7 @@ export function CatalogNav({
 }) {
   const visible = filterDictionaries(items, query);
   const favoriteItems = visible.filter((item) => favorites.includes(item.name));
+  const canCreate = can(me.permissions, "dict.create");
 
   return (
     <aside
@@ -38,12 +39,22 @@ export function CatalogNav({
         <strong>Каталог</strong>
         <Button
           data-testid="create-dictionary"
-          disabled={!can(me.permissions, "dict.create")}
+          disabled={!canCreate}
+          aria-describedby={canCreate ? undefined : "create-denied"}
           onClick={onCreate}
         >
           Создать
         </Button>
       </div>
+      {!canCreate && (
+        <p
+          id="create-denied"
+          data-testid="create-denied"
+          className="text-sm text-muted-foreground"
+        >
+          Создание справочника недоступно для этой роли.
+        </p>
+      )}
       <Input
         data-testid="catalog-search"
         aria-label="Поиск справочника"

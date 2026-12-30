@@ -23,10 +23,9 @@ test("каркас показывает стенд, крошки и строку
     "Версия 1.0.0",
   );
   await expect(page.getByTestId("footer-timezone")).toHaveText("Europe/Moscow");
-  await expect(page.getByTestId("footer-refreshed")).toContainText(
-    "Каталог обновлён",
+  await expect(page.getByTestId("footer-refreshed")).toHaveText(
+    /Каталог обновлён \d{2}\.\d{2}\.\d{4} \d{2}:\d{2}/,
   );
-  await expect(page.getByTestId("footer-refreshed")).toContainText(".");
   await page.getByTestId("help-link").click();
   await expect(page.getByTestId("help-dialog")).toContainText(
     "Выберите справочник",
@@ -39,15 +38,42 @@ test("крошки меняются при создании и возвраща�
   page,
 }) => {
   await login(page, "admin", "admin");
+  await openDictionary(page, "currencies");
   await page.getByTestId("create-dictionary").click();
   await expect(page.getByTestId("breadcrumbs")).toContainText(
     "Новый справочник",
   );
   await page.getByTestId("breadcrumbs").getByRole("button").click();
   await expect(page.getByTestId("records-table")).toBeVisible();
+  await expect(page.getByTestId("breadcrumbs")).toContainText("Валюты");
   await expect(page.getByTestId("breadcrumbs")).not.toContainText(
     "Новый справочник",
   );
+});
+
+test("метка промышленного контура отличается от стенда", async ({ page }) => {
+  await page.route("**/api/v1/config", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, environment: "production" },
+    });
+  });
+  await login(page, "admin", "admin");
+  const badge = page.getByTestId("environment-badge");
+  await expect(badge).toHaveText("Пром");
+  await expect(badge).toHaveAttribute("data-environment", "prod");
+  const prodColor = await badge.evaluate(
+    (node) => getComputedStyle(node).backgroundColor,
+  );
+  await page.unroute("**/api/v1/config");
+  await page.reload();
+  await expect(page.getByTestId("environment-badge")).toHaveText("Стенд");
+  const standColor = await page
+    .getByTestId("environment-badge")
+    .evaluate((node) => getComputedStyle(node).backgroundColor);
+  expect(prodColor).not.toBe(standColor);
 });
 
 test("ссылка к содержанию переводит фокус, меню пользователя закрывается", async ({

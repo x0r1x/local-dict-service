@@ -72,7 +72,6 @@ export function WorkspacePage({
         onLogout={onLogout}
         onHome={() => {
           setCreating(false);
-          if (items[0]) setSelected(items[0].name);
         }}
       />
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[272px_1fr]">

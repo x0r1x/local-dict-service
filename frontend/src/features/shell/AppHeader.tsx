@@ -2,7 +2,11 @@ import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import type { Me } from "@/shared/api/types";
-import { environmentLabel, roleLabel } from "@/shared/lib/roles";
+import {
+  environmentLabel,
+  isProductionEnvironment,
+  roleLabel,
+} from "@/shared/lib/roles";
 
 export function AppHeader({
   me,
@@ -38,7 +42,14 @@ export function AppHeader({
       </div>
       <Badge
         data-testid="environment-badge"
-        className="bg-[#064e78] text-white"
+        data-environment={
+          isProductionEnvironment(environment) ? "prod" : "stand"
+        }
+        className={
+          isProductionEnvironment(environment)
+            ? "border border-white bg-environment-prod text-environment-prod-foreground"
+            : "bg-header-control text-header-foreground"
+        }
       >
         {environmentLabel(environment)}
       </Badge>
@@ -64,7 +75,7 @@ export function AppHeader({
             size="sm"
             variant={theme === "ops" ? "secondary" : "ghost"}
             className={
-              theme === "ops" ? "" : "bg-[#064e78] text-header-foreground"
+              theme === "ops" ? "" : "bg-header-control text-header-foreground"
             }
             onClick={() => onTheme("ops")}
           >
@@ -75,7 +86,7 @@ export function AppHeader({
             size="sm"
             variant={theme === "dark" ? "secondary" : "ghost"}
             className={
-              theme === "dark" ? "" : "bg-[#064e78] text-header-foreground"
+              theme === "dark" ? "" : "bg-header-control text-header-foreground"
             }
             onClick={() => onTheme("dark")}
           >
@@ -87,7 +98,7 @@ export function AppHeader({
             <Button
               data-testid="user-menu"
               variant="secondary"
-              className="bg-[#064e78] text-header-foreground hover:bg-[#053e60]"
+              className="bg-header-control text-header-foreground hover:bg-header-control-hover"
             >
               {me.username}
             </Button>

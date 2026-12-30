@@ -59,7 +59,7 @@ export function AppFooter({
             <DialogTitle>Справка</DialogTitle>
           </DialogHeader>
           <ol className="list-decimal space-y-2 pl-5 text-sm">
-            <li>Выберите справочник в каталоге слева.</li>
+            <li>Выберите справочник в каталоге.</li>
             <li>Найдите запись поиском или фильтром и откройте её.</li>
             <li>
               Для историзируемого справочника смотрите версии и срез на дату.

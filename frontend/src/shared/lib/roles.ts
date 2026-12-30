@@ -10,3 +10,7 @@ export function environmentLabel(environment: string) {
   if (environment === "stand" || environment === "dev") return "Стенд";
   return environment;
 }
+
+export function isProductionEnvironment(environment: string) {
+  return environment === "prod" || environment === "production";
+}

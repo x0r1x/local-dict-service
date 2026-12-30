@@ -165,6 +165,7 @@ export function RecordsPanel({
     const seq = ++loadSeq.current;
     const data = await api.listRecords(dictionary.name, params);
     if (seq !== loadSeq.current) return;
+    setError("");
     setRows(data.items);
     setTotal(data.total);
   }
@@ -466,7 +467,7 @@ export function RecordsPanel({
                   type="button"
                   data-testid={`sort-${field.name}`}
                   title={field.name}
-                  className="text-left"
+                  className="inline-flex min-h-6 min-w-6 items-center text-left"
                   onClick={() => sortByColumn(field.name)}
                 >
                   <span className="block">

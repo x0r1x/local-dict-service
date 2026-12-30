@@ -1,6 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
-import { chooseOption, login, openDictionary } from "./helpers";
+import {
+  chooseOption,
+  createDictionary,
+  login,
+  openDictionary,
+  uniqueName,
+} from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
   const results = await new AxeBuilder({ page })
@@ -55,6 +61,7 @@ test("панель таблицы показывает подписи, плот�
   await expect(page.getByTestId("sort-name")).toHaveCount(0);
   await expect(page.getByTestId("sort-code")).toBeVisible();
   await expect(page.getByTestId("column-toggle-code")).toBeDisabled();
+  await expect(page.getByTestId("column-toggle-code")).toBeChecked();
 });
 
 test("пустой поиск объясняет отсутствие записей и сбрасывается", async ({
@@ -216,6 +223,7 @@ test("редактор пользуется панелью", async ({ page }) =>
   await page.getByTestId("density-compact").click();
   await page.getByTestId("columns-menu").click();
   await expect(page.getByTestId("column-toggle-code")).toBeDisabled();
+  await expect(page.getByTestId("column-toggle-code")).toBeChecked();
   await expect(page.getByTestId("record-insert")).toBeEnabled();
 });
 
@@ -227,6 +235,7 @@ test("наблюдатель пользуется панелью без прав
   await page.getByTestId("density-compact").click();
   await page.getByTestId("columns-menu").click();
   await expect(page.getByTestId("column-toggle-code")).toBeDisabled();
+  await expect(page.getByTestId("column-toggle-code")).toBeChecked();
   await expect(page.getByTestId("record-insert")).toBeDisabled();
 });
 
@@ -264,6 +273,40 @@ test("пустой фильтр, битые настройки и обрыв с�
   await page.unroute("**/api/v1/dictionaries/countries/records?**");
   await page.getByTestId("reset-search").click();
   await expect(page.getByTestId("records-table")).toContainText("Россия");
+  await expect(page.getByTestId("records-error")).toHaveCount(0);
+});
+
+test("поле без описания и скрытие столбца текущей сортировки", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_nodesc");
+  await createDictionary(page, {
+    name,
+    historized: false,
+    fields: "typed",
+  });
+  await expect(page.getByTestId("sort-code")).toHaveText("code ↑");
+  await expect(page.getByTestId("sort-code").locator("span")).toHaveCount(1);
+  const qtyBox = await page
+    .getByTestId("sort-qty")
+    .evaluate((node) => node.getBoundingClientRect());
+  expect(qtyBox.width).toBeGreaterThanOrEqual(24);
+  expect(qtyBox.height).toBeGreaterThanOrEqual(24);
+
+  await openDictionary(page, "countries");
+  await page.getByTestId("sort-name").click();
+  await expect(
+    page.locator("th", { has: page.getByTestId("sort-name") }),
+  ).toHaveAttribute("aria-sort", "ascending");
+  await page.getByTestId("columns-menu").click();
+  await page.getByTestId("column-toggle-name").click();
+  await expect(page.getByTestId("sort-name")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("sort-code").click();
+  await expect(
+    page.locator("th", { has: page.getByTestId("sort-code") }),
+  ).toHaveAttribute("aria-sort", "ascending");
 });
 
 test("axe панели в обеих темах на широком и узком экране", async ({ page }) => {

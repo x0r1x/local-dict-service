@@ -20,6 +20,9 @@ test("поиск, фильтр, сортировка и пустой резул�
   await page.getByTestId("record-search").fill("%_нет");
   await page.getByTestId("apply-filters").click();
   await expect(page.getByTestId("page-status")).toContainText("0 записей");
+  await expect(page.getByTestId("records-no-match")).toContainText(
+    "Записи не найдены",
+  );
 
   await page.getByTestId("record-search").fill("");
   await chooseOption(page, "filter-field", "code");

@@ -30,7 +30,12 @@ class UnauthorizedError(DomainError):
 class PreconditionError(DomainError):
     code = "precondition_failed"
 
-    def __init__(self, message: str = "ETag does not match the current snapshot", *, details: dict[str, object] | None = None) -> None:
+    def __init__(
+        self,
+        message: str = "Данные устарели: справочник уже изменён. Обновите страницу и повторите действие.",
+        *,
+        details: dict[str, object] | None = None,
+    ) -> None:
         super().__init__(message, details=details)
 
 

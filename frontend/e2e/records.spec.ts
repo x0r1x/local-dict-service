@@ -1,0 +1,157 @@
+import { expect, test } from "./fixtures";
+import {
+  chooseOption,
+  confirmAction,
+  createDictionary,
+  login,
+  openDictionary,
+  uniqueName,
+  writeTemp,
+} from "./helpers";
+
+test("поиск, фильтр, сортировка и пустой результат", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await page.getByTestId("record-search").fill("Рос");
+  await page.getByTestId("apply-filters").click();
+  await expect(page.getByTestId("records-table")).toContainText("Россия");
+  await expect(page.getByTestId("page-status")).toContainText("1 записей");
+
+  await page.getByTestId("record-search").fill("%_нет");
+  await page.getByTestId("apply-filters").click();
+  await expect(page.getByTestId("page-status")).toContainText("0 записей");
+
+  await page.getByTestId("record-search").fill("");
+  await chooseOption(page, "filter-field", "code");
+  await page.getByTestId("filter-value").fill("KZ");
+  await page.getByTestId("apply-filters").click();
+  await expect(page.getByTestId("records-table")).toContainText("Казахстан");
+
+  await page.getByTestId("filter-value").fill("");
+  await chooseOption(page, "sort-by", "code");
+  await chooseOption(page, "sort-dir", "desc");
+  await expect(
+    page.getByTestId("records-table").locator("tbody tr").first(),
+  ).toContainText("RU");
+  await chooseOption(page, "sort-dir", "asc");
+  await expect(
+    page.getByTestId("records-table").locator("tbody tr").first(),
+  ).toContainText("AM");
+});
+
+test("пагинация на первой и последней странице", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_page");
+  await createDictionary(page, { name, historized: false });
+  const lines = ["code,name"];
+  for (let index = 1; index <= 12; index += 1)
+    lines.push(`c${index},Name ${index}`);
+  const file = writeTemp(`${name}.csv`, lines.join("\n"));
+  await page.getByTestId("tab-import").click();
+  await page.getByTestId("import-file").setInputFiles(file);
+  await page.getByTestId("import-preview").click();
+  await page.getByTestId("import-commit").click();
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByTestId("page-status")).toContainText("Стр. 1 · 12");
+  await expect(page.getByTestId("page-prev")).toBeDisabled();
+  await page.getByTestId("page-next").click();
+  await expect(page.getByTestId("page-status")).toContainText("Стр. 2 · 12");
+  await expect(page.getByTestId("records-table")).toContainText("c8");
+  await expect(page.getByTestId("records-table")).toContainText("c9");
+  await expect(page.getByTestId("records-table")).not.toContainText("c1");
+  await expect(
+    page.getByTestId("records-table").locator("tbody tr"),
+  ).toHaveCount(2);
+  await expect(page.getByTestId("page-next")).toBeDisabled();
+  await page.getByTestId("page-prev").click();
+  await expect(page.getByTestId("page-prev")).toBeDisabled();
+});
+
+test("создание записи проверяет обязательность, типы, дубли и отмену", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_rec");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-error")).toContainText("обязательно");
+
+  await page.getByTestId("field-code").fill("A-1");
+  await page.getByTestId("field-name").fill('Альфа "кавычка" %_');
+  await page.getByTestId("field-qty").fill("abc");
+  await page.getByTestId("field-active").fill("maybe");
+  await page.getByTestId("field-released").fill("not-a-date");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-error")).toContainText(
+    "некорректное значение",
+  );
+
+  await page.getByTestId("field-qty").fill("3");
+  await page.getByTestId("field-active").fill("да");
+  await page.getByTestId("field-released").fill("2024-06-10");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("Альфа");
+
+  await page.getByTestId("field-code").fill("A-1");
+  await page.getByTestId("field-name").fill("Другое");
+  await page.getByTestId("field-qty").fill("1");
+  await page.getByTestId("field-active").fill("true");
+  await page.getByTestId("field-released").fill("2024-06-11");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-error")).toContainText(
+    /ключ|уникальн/i,
+  );
+
+  await page.getByTestId("record-edit").click();
+  await page.getByTestId("field-name").fill("Черновик");
+  await page.getByTestId("record-cancel").click();
+  await expect(page.getByTestId("field-name")).toHaveValue("");
+  await expect(page.getByTestId("records-table")).toContainText("Альфа");
+});
+
+test("повторное сохранение не создаёт дубль, удаление можно отменить", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_dup");
+  await createDictionary(page, { name, historized: false });
+  await page.getByTestId("field-code").fill("Z-1");
+  await page.getByTestId("field-name").fill("Один");
+  await page.getByTestId("record-insert").dblclick();
+  await expect(page.getByTestId("page-status")).toContainText("1 записей");
+
+  await page.getByTestId("record-delete").click();
+  await confirmAction(page, false);
+  await expect(page.getByTestId("records-table")).toContainText("Z-1");
+  await page.getByTestId("record-delete").click();
+  await confirmAction(page, true);
+  await expect(page.getByTestId("page-status")).toContainText("0 записей");
+});
+
+test("устаревший ETag показывает ошибку 412", async ({ browser }) => {
+  const first = await browser.newPage();
+  const second = await browser.newPage();
+  await login(first, "admin", "admin");
+  await login(second, "admin", "admin");
+  const name = uniqueName("ui_etag");
+  await createDictionary(first, { name, historized: false });
+  await second.reload();
+  await expect(second.getByTestId("app-shell")).toBeVisible();
+  await openDictionary(second, name);
+  await expect(second.getByTestId("page-status")).toContainText("0 записей");
+  await first.getByTestId("field-code").fill("E-1");
+  await first.getByTestId("field-name").fill("Первый");
+  await first.getByTestId("record-insert").click();
+  await expect(first.getByTestId("records-table")).toContainText("E-1");
+  await second.getByTestId("field-code").fill("E-2");
+  await second.getByTestId("field-name").fill("Второй");
+  await second.getByTestId("record-insert").click();
+  await expect(second.getByTestId("records-error")).toContainText(
+    "Данные устарели: справочник уже изменён. Обновите страницу и повторите действие.",
+  );
+  await second.getByTestId("record-insert").click();
+  await expect(second.getByTestId("records-table")).toContainText("E-2");
+  await expect(second.getByTestId("records-table")).toContainText("E-1");
+  await first.close();
+  await second.close();
+});

@@ -53,7 +53,11 @@ export interface Snapshot {
 export interface DiffResult {
   added: Record<string, unknown>[];
   removed: Record<string, unknown>[];
-  changed: { key: Record<string, unknown>; before: Record<string, unknown>; after: Record<string, unknown> }[];
+  changed: {
+    key: Record<string, unknown>;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+  }[];
   key_fields: string[];
 }
 
@@ -67,6 +71,7 @@ export interface PublicConfig {
   keycloak_url: string;
   realm: string;
   client_id: string;
+  business_timezone: string;
 }
 
 export interface ImportPreview {

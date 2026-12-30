@@ -1,8 +1,32 @@
 import { useState } from "react";
 import { api } from "../../shared/api/client";
-import type { Dictionary, ImportPreview, ImportValidation } from "../../shared/api/types";
+import type {
+  Dictionary,
+  ImportPreview,
+  ImportValidation,
+} from "../../shared/api/types";
+import { businessMomentToUtc } from "../../shared/lib/datetime";
+import { getBusinessTimezone } from "../../shared/auth/session";
+import { Button } from "../../shared/ui/button";
+import { DateTimeField } from "../../shared/ui/date-time-field";
+import { FieldSelect } from "../../shared/ui/field-select";
+import { Input } from "../../shared/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../../shared/ui/table";
 
-export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; onDone: () => Promise<void> }) {
+export function ImportPanel({
+  dictionary,
+  onDone,
+}: {
+  dictionary: Dictionary;
+  onDone: () => Promise<void>;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
@@ -10,12 +34,25 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
   const [validation, setValidation] = useState<ImportValidation | null>(null);
   const [error, setError] = useState("");
   const [effectiveAt, setEffectiveAt] = useState("");
+  const fieldOptions = [
+    { value: "__none", label: "—" },
+    ...dictionary.fields
+      .filter((field) => !field.system)
+      .map((field) => ({ value: field.name, label: field.name })),
+  ];
 
   return (
-    <div className="stack">
-      <input type="file" accept=".csv,.xlsx" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-      <button
-        className="btn secondary"
+    <div className="flex flex-col gap-3">
+      <Input
+        data-testid="import-file"
+        aria-label="Файл импорта CSV или Excel"
+        type="file"
+        accept=".csv,.xlsx"
+        onChange={(e) => setFile(e.target.files?.[0] || null)}
+      />
+      <Button
+        variant="secondary"
+        data-testid="import-preview"
         disabled={!file}
         onClick={async () => {
           if (!file) return;
@@ -30,42 +67,78 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
         }}
       >
         Предпросмотр
-      </button>
+      </Button>
       {preview && (
         <>
-          <div className="muted">Строк: {preview.total_rows}</div>
-          <table>
-            <thead><tr><th>Колонка файла</th><th>Поле справочника</th></tr></thead>
-            <tbody>
+          <div
+            className="text-muted-foreground"
+            data-testid="import-preview-rows"
+          >
+            Строк: {preview.total_rows}
+          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Колонка файла</TableHead>
+                <TableHead>Поле справочника</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {preview.columns.map((column) => (
-                <tr key={column}>
-                  <td>{column}</td>
-                  <td>
-                    <select value={mapping[column] || ""} onChange={(e) => setMapping({ ...mapping, [column]: e.target.value })}>
-                      <option value="">—</option>
-                      {dictionary.fields.filter((field) => !field.system).map((field) => <option key={field.name}>{field.name}</option>)}
-                    </select>
-                  </td>
-                </tr>
+                <TableRow key={column}>
+                  <TableCell>{column}</TableCell>
+                  <TableCell>
+                    <FieldSelect
+                      testId={`import-map-${column}`}
+                      value={mapping[column] || "__none"}
+                      onValueChange={(value) =>
+                        setMapping({
+                          ...mapping,
+                          [column]: value === "__none" ? "" : value,
+                        })
+                      }
+                      options={fieldOptions}
+                    />
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-          <div className="row">
+            </TableBody>
+          </Table>
+          <div className="flex flex-wrap items-end gap-2">
             {dictionary.historized && (
-              <label>Дата действия
-                <input type="datetime-local" value={effectiveAt} onChange={(e) => setEffectiveAt(e.target.value)} />
+              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+                Дата действия ({getBusinessTimezone()})
+                <DateTimeField
+                  testId="import-effective-at"
+                  timeZone={getBusinessTimezone()}
+                  value={effectiveAt}
+                  onChange={setEffectiveAt}
+                />
               </label>
             )}
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="append">Добавить к существующим</option>
-              <option value="replace">Полная замена</option>
-            </select>
-            <button
-              className="btn secondary"
+            <FieldSelect
+              testId="import-mode"
+              value={mode}
+              onValueChange={setMode}
+              options={[
+                { value: "append", label: "Добавить к существующим" },
+                { value: "replace", label: "Полная замена" },
+              ]}
+            />
+            <Button
+              variant="secondary"
+              data-testid="import-validate"
               onClick={async () => {
                 if (!file) return;
                 try {
-                  setValidation(await api.validateImport(dictionary.name, file, mapping, mode));
+                  setValidation(
+                    await api.validateImport(
+                      dictionary.name,
+                      file,
+                      mapping,
+                      mode,
+                    ),
+                  );
                   setError("");
                 } catch (err) {
                   setError((err as Error).message);
@@ -73,13 +146,27 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
               }}
             >
               Проверить
-            </button>
-            <button
-              className="btn"
+            </Button>
+            <Button
+              data-testid="import-commit"
               onClick={async () => {
                 if (!file) return;
+                const effective = effectiveAt
+                  ? businessMomentToUtc(effectiveAt, getBusinessTimezone())
+                  : "";
+                if (effectiveAt && !effective) {
+                  setError("Некорректная дата действия");
+                  return;
+                }
                 try {
-                  await api.commitImport(dictionary.name, file, mapping, mode, "импорт", effectiveAt);
+                  await api.commitImport(
+                    dictionary.name,
+                    file,
+                    mapping,
+                    mode,
+                    "импорт",
+                    effective || "",
+                  );
                   await onDone();
                 } catch (err) {
                   setError((err as Error).message);
@@ -87,19 +174,43 @@ export function ImportPanel({ dictionary, onDone }: { dictionary: Dictionary; on
               }}
             >
               Загрузить
-            </button>
+            </Button>
+            <Button
+              variant="secondary"
+              data-testid="import-cancel"
+              onClick={() => {
+                setPreview(null);
+                setValidation(null);
+                setFile(null);
+                setError("");
+              }}
+            >
+              Отменить
+            </Button>
           </div>
         </>
       )}
       {validation && (
         <div>
-          <div className={validation.valid ? "ok" : "error"}>
-            Принято: {validation.accepted_rows}, ошибок: {validation.rejected_rows}
+          <div
+            data-testid="import-validation"
+            className={validation.valid ? "text-primary" : "text-destructive"}
+          >
+            Принято: {validation.accepted_rows}, ошибок:{" "}
+            {validation.rejected_rows}
           </div>
-          {validation.errors.map((item) => <div key={item.row} className="error">Строка {item.row}: {item.message}</div>)}
+          {validation.errors.map((item) => (
+            <div key={item.row} className="text-destructive">
+              Строка {item.row}: {item.message}
+            </div>
+          ))}
         </div>
       )}
-      {error && <div className="error">{error}</div>}
+      {error && (
+        <div className="text-destructive" data-testid="import-error">
+          {error}
+        </div>
+      )}
     </div>
   );
 }

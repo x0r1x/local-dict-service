@@ -7,6 +7,7 @@ from dict_service.domain.models import TYPE_PROMOTIONS, Dictionary, FieldSchema,
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+STRING_MAX = 1000
 
 
 def validate_table_name(name: str) -> str:
@@ -62,7 +63,10 @@ def parse_value(field: FieldSchema, value: Any) -> Any:
         return None
     try:
         if field.type == FieldType.STRING:
-            return str(value)
+            text = str(value)
+            if len(text) > STRING_MAX:
+                raise ValidationError(f"Поле {field.name}: длина больше {STRING_MAX} символов")
+            return text
         if field.type in {FieldType.INT, FieldType.LONG}:
             if isinstance(value, bool):
                 raise ValueError("bool")

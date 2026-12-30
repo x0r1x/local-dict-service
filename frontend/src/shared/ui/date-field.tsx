@@ -1,0 +1,109 @@
+import { useEffect, useState } from "react";
+import { format, parse } from "date-fns";
+import { ru } from "date-fns/locale";
+import { CalendarIcon } from "lucide-react";
+import { Button } from "@/shared/ui/button";
+import { Calendar } from "@/shared/ui/calendar";
+import { Input } from "@/shared/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
+
+function toIso(text: string): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    const parsed = parse(text, "yyyy-MM-dd", new Date());
+    if (Number.isNaN(parsed.getTime()) || format(parsed, "yyyy-MM-dd") !== text)
+      return null;
+    return text;
+  }
+  const parsed = parse(text, "dd.MM.yyyy", new Date());
+  if (Number.isNaN(parsed.getTime()) || format(parsed, "dd.MM.yyyy") !== text)
+    return null;
+  return format(parsed, "yyyy-MM-dd");
+}
+
+function toDisplay(iso: string): string {
+  if (!iso) return "";
+  const parsed = parse(iso, "yyyy-MM-dd", new Date());
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return format(parsed, "dd.MM.yyyy");
+}
+
+export function DateField({
+  testId,
+  value,
+  onChange,
+  disabled,
+}: {
+  testId: string;
+  value: string;
+  onChange: (iso: string) => void;
+  disabled?: boolean;
+}) {
+  const [text, setText] = useState(toDisplay(value));
+  const [invalid, setInvalid] = useState(false);
+  const selected = value ? parse(value, "yyyy-MM-dd", new Date()) : undefined;
+
+  useEffect(() => {
+    setText(toDisplay(value));
+    setInvalid(false);
+  }, [value]);
+
+  return (
+    <div className="flex items-center gap-1">
+      <Input
+        data-testid={testId}
+        disabled={disabled}
+        placeholder="ДД.ММ.ГГГГ"
+        value={text}
+        onChange={(event) => {
+          const next = event.target.value;
+          setText(next);
+          if (!next) {
+            setInvalid(false);
+            onChange("");
+            return;
+          }
+          const iso = toIso(next);
+          if (iso) {
+            setInvalid(false);
+            onChange(iso);
+            return;
+          }
+          setInvalid(true);
+        }}
+      />
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            disabled={disabled}
+            aria-label="Открыть календарь"
+          >
+            <CalendarIcon />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto p-0" align="start">
+          <Calendar
+            mode="single"
+            locale={ru}
+            selected={
+              selected && !Number.isNaN(selected.getTime())
+                ? selected
+                : undefined
+            }
+            onSelect={(date) => {
+              setInvalid(false);
+              onChange(date ? format(date, "yyyy-MM-dd") : "");
+            }}
+          />
+        </PopoverContent>
+      </Popover>
+      {invalid && (
+        <span className="text-destructive" data-testid={`${testId}-error`}>
+          Некорректная дата
+        </span>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,95 @@
+import { expect, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const users = {
+  admin: { username: "admin", password: "admin", role: "admin" },
+  user: { username: "editor", password: "editor", role: "user" },
+  viewer: { username: "viewer", password: "viewer", role: "viewer" },
+} as const;
+
+export async function login(page: Page, username: string, password: string) {
+  await page.goto("/");
+  await page.locator("#username").fill(username);
+  await page.locator("#password").fill(password);
+  await page.locator("#kc-login").click();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+}
+
+export async function chooseOption(page: Page, testId: string, value: string) {
+  await page.getByTestId(testId).click();
+  await page.locator(`[role="option"][data-value="${value}"]`).click();
+}
+
+export async function confirmAction(page: Page, accept: boolean) {
+  await page.getByTestId(accept ? "confirm-accept" : "confirm-cancel").click();
+}
+
+export async function openDictionary(page: Page, name: string) {
+  await page.getByTestId(`dict-link-${name}`).click();
+  await expect(page.getByTestId("records-table")).toBeVisible();
+}
+
+export function uniqueName(prefix: string) {
+  return `${prefix}_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000)}`;
+}
+
+export async function createDictionary(
+  page: Page,
+  options: {
+    name: string;
+    historized: boolean;
+    custom?: boolean;
+    fields?: "basic" | "typed";
+  },
+) {
+  await page.getByTestId("create-dictionary").click();
+  await page.getByTestId("dict-name").fill(options.name);
+  await page.getByTestId("dict-title").fill(options.name);
+  await chooseOption(
+    page,
+    "dict-historized",
+    options.historized ? "scd2" : "scd1",
+  );
+  if (options.historized && options.custom) {
+    await chooseOption(page, "validity-preset", "custom");
+    await page.getByTestId("valid-from").fill("start_at");
+    await page.getByTestId("valid-to").fill("end_at");
+  }
+  if (options.fields === "typed") {
+    await page.getByTestId("schema-add-field").click();
+    await page.getByTestId("schema-name-2").fill("qty");
+    await chooseOption(page, "schema-type-2", "int");
+    await page.getByTestId("schema-add-field").click();
+    await page.getByTestId("schema-name-3").fill("active");
+    await chooseOption(page, "schema-type-3", "boolean");
+    await page.getByTestId("schema-add-field").click();
+    await page.getByTestId("schema-name-4").fill("released");
+    await chooseOption(page, "schema-type-4", "date");
+  }
+  await page.getByTestId("create-submit").click();
+  const link = page.getByTestId(`dict-link-${options.name}`);
+  await expect(link).toBeVisible();
+  await link.scrollIntoViewIfNeeded();
+  await openDictionary(page, options.name);
+}
+
+export function writeTemp(name: string, content: string | Buffer) {
+  const file = path.join(os.tmpdir(), name);
+  fs.writeFileSync(file, content);
+  return file;
+}
+
+export function writeXlsx(name: string, rows: Record<string, string>[]) {
+  const file = path.join(os.tmpdir(), name);
+  const script = `
+import pandas as pd
+pd.DataFrame(${JSON.stringify(rows)}).to_excel(${JSON.stringify(file)}, index=False)
+`;
+  execFileSync("uv", ["run", "python", "-c", script], {
+    cwd: path.resolve("..", "backend"),
+  });
+  return file;
+}

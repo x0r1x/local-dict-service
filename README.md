@@ -60,6 +60,13 @@ docker compose up --build
 - `10_snapshot_history_diff_rollback.png` — снимки Iceberg, сравнение и откат
 - `11_swagger_ui.png` — Swagger UI
 - `12_viewer_disabled_actions.png` — роль viewer с недоступными действиями
+- `tailwind_02_ops_records.png` — тема «Операционный»
+- `tailwind_03_dark_records.png` — тема «Тёмный»
+- `tailwind_04_dark_create.png` — создание справочника в тёмной теме
+- `tailwind_06_ops_create.png` — создание справочника в теме «Операционный»
+- `tailwind_05_viewer.png` — роль viewer
+
+Матрица UI-проверок: [docs/ui-test-matrix.md](docs/ui-test-matrix.md).
 
 ## Роли
 

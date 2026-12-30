@@ -144,6 +144,8 @@ export function RecordsPanel({
   }
   const selectedRows = rows.filter((row) => selectedKeys.includes(rowKey(row)));
   const selectionActive = selectedKeys.length > 0;
+  const allSelected = rows.length > 0 && selectedRows.length === rows.length;
+  const someSelected = selectedRows.length > 0 && !allSelected;
   const pendingDeleteKey = pendingDelete
     ? businessFields
         .filter((field) => field.primary_key)
@@ -459,7 +461,9 @@ export function RecordsPanel({
           data-testid="bulk-bar"
           className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2"
         >
-          <span data-testid="bulk-count">Выбрано: {selectedKeys.length}</span>
+          <span data-testid="bulk-count" role="status">
+            Выбрано: {selectedKeys.length}
+          </span>
           <Button
             data-testid="bulk-export"
             variant="secondary"
@@ -468,7 +472,8 @@ export function RecordsPanel({
               const lines = selectedRows.map((row) =>
                 visibleFields
                   .map((field) => {
-                    const text = String(row[field.name] ?? "");
+                    let text = String(row[field.name] ?? "");
+                    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
                     return /[",\n]/.test(text)
                       ? `"${text.replaceAll('"', '""')}"`
                       : text;
@@ -486,7 +491,7 @@ export function RecordsPanel({
               URL.revokeObjectURL(url);
             }}
           >
-            CSV
+            Экспорт выбранных
           </Button>
           <Button
             data-testid="bulk-delete"
@@ -494,7 +499,7 @@ export function RecordsPanel({
             disabled={!writable}
             onClick={() => setPendingBulkDelete(true)}
           >
-            Удалить
+            Удалить выбранные
           </Button>
           <Button
             data-testid="bulk-clear"
@@ -527,7 +532,9 @@ export function RecordsPanel({
               <Checkbox
                 data-testid="select-all-records"
                 aria-label="Выбрать все записи на странице"
-                checked={rows.length > 0 && selectedRows.length === rows.length}
+                checked={
+                  allSelected ? true : someSelected ? "indeterminate" : false
+                }
                 onCheckedChange={(checked) =>
                   setSelectedKeys(
                     checked === true ? rows.map((row) => rowKey(row)) : [],
@@ -890,6 +897,11 @@ export function RecordsPanel({
               setSelectedKeys([]);
               await loadRef.current();
             } catch (err) {
+              try {
+                await loadRef.current();
+              } catch {
+                /* list stays as-is if reload fails */
+              }
               setError(
                 err instanceof Error
                   ? err.message

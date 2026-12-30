@@ -1,46 +1,31 @@
 # Навыки агентов
 
-Пакеты лежат в репозитории, чтобы облачной ВМ не ставить плагин. Содержимое навыков совпадает с опубликованным релизом.
+Пакеты в репозиторий не копируются. Нужны плагины на уровне аккаунта Cursor:
 
-## Superpowers
+- Superpowers: [obra/superpowers](https://github.com/obra/superpowers), `v7.1.0` или новее.
+- Ponytail: [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), `v5.4.0` или новее.
 
-- Источник: https://github.com/obra/superpowers
-- Версия: `v7.1.0`
-- Коммит: `522986dabe61efd8bee711a6ffe30df679cf6195`
-- Лицензия: [`vendor/superpowers/LICENSE`](../../vendor/superpowers/LICENSE)
-- Куда скопировано: `.cursor/skills/<имя>/` — каталог навыков проекта в Cursor. Официальная установка в Cursor — `/add-plugin superpowers`; плагин читает `skills/` и хук `sessionStart`. Облачный агент `sessionStart` не запускает, поэтому навыки вендорятся в проект.
+## Установка
 
-Обновление:
+В чате агента Cursor:
 
-```bash
-git clone --depth 1 --branch vX.Y.Z https://github.com/obra/superpowers.git /tmp/superpowers
-# заменить каталоги Superpowers в .cursor/skills/ содержимым /tmp/superpowers/skills/
-cp /tmp/superpowers/LICENSE vendor/superpowers/LICENSE
+```text
+/add-plugin superpowers
 ```
 
-Затем обновить версию и коммит в этом файле. Текст навыков не править.
+Либо найти Superpowers в маркетплейсе плагинов и установить для аккаунта (user scope).
 
-## Ponytail
-
-- Источник: https://github.com/DietrichGebert/ponytail
-- Версия: `v5.4.0`
-- Коммит: `4b36f09c2754e7663f93afe1ee8b79b684e59356`
-- Лицензия: [`vendor/ponytail/LICENSE`](../../vendor/ponytail/LICENSE)
-- Опубликованный компактный `AGENTS.md`: [`vendor/ponytail/AGENTS.md`](../../vendor/ponytail/AGENTS.md)
-- Куда скопировано: `.cursor/rules/ponytail.mdc` — официальный вариант Cursor без хуков; навыки `.cursor/skills/ponytail*`. Хуки Cursor для Ponytail в облаке не получают `sessionStart`, поэтому выбран путь правила из `INSTALL.md`.
-
-Обновление:
+Ponytail установить для аккаунта из маркетплейса Cursor, если плагин там есть. Официальный путь Cursor в `INSTALL.md` пакета — хуки:
 
 ```bash
-git clone --depth 1 --branch vX.Y.Z https://github.com/DietrichGebert/ponytail.git /tmp/ponytail
-cp /tmp/ponytail/.cursor/rules/ponytail.mdc .cursor/rules/ponytail.mdc
-# заменить каталоги ponytail* в .cursor/skills/
-cp /tmp/ponytail/LICENSE vendor/ponytail/LICENSE
-cp /tmp/ponytail/AGENTS.md vendor/ponytail/AGENTS.md
+git clone --branch v5.4.0 https://github.com/DietrichGebert/ponytail
+node ponytail/scripts/cursor-hooks.js install
 ```
 
-Затем перенести тот же текст `AGENTS.md` пакета в корневой `AGENTS.md` и обновить версию и коммит здесь. Текст навыков и правила не править.
+Хуки пишутся в `~/.cursor/hooks.json`. Облачный агент `sessionStart` не запускает; короткое правило репозитория `.cursor/rules/ponytail.mdc` задаёт лестницу и уровень full. Навыки `ponytail-review`, `ponytail-audit` и `ponytail-debt` должны быть доступны из установленного плагина или навыков аккаунта.
 
-## Журнал долга
+После установки открыть новый агент: уже запущенная облачная ВМ держит версии плагинов, с которыми стартовала.
 
-`ponytail-debt` пишет журнал в [`docs/ponytail-debt.md`](../ponytail-debt.md).
+## Если навык недоступен
+
+Остановиться и сообщить владельцу имя навыка. Пакет в репозиторий не копировать и текст навыка не восстанавливать. Правила цикла в `AGENTS.md` остаются в силе.

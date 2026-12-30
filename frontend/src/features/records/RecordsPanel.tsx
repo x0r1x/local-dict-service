@@ -9,6 +9,7 @@ import {
 import { can } from "../../shared/lib/permissions";
 import { getBusinessTimezone } from "../../shared/auth/session";
 import { Button } from "../../shared/ui/button";
+import { Checkbox } from "../../shared/ui/checkbox";
 import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
 import { DateField } from "../../shared/ui/date-field";
 import { DateTimeField } from "../../shared/ui/date-time-field";
@@ -69,6 +70,8 @@ export function RecordsPanel({
   > | null>(null);
   const [deleteKey, setDeleteKey] = useState("");
   const [openActions, setOpenActions] = useState<number | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
   const [editingKey, setEditingKey] = useState<Record<string, string> | null>(
     null,
   );
@@ -133,6 +136,16 @@ export function RecordsPanel({
   );
   const cellPad = density === "compact" ? "py-1" : "py-2";
   const filteredEmpty = total === 0 && Boolean(search || filterValue);
+  function rowKey(row: Record<string, unknown>) {
+    return businessFields
+      .filter((field) => field.primary_key)
+      .map((field) => String(row[field.name] ?? ""))
+      .join(" / ");
+  }
+  const selectedRows = rows.filter((row) => selectedKeys.includes(rowKey(row)));
+  const selectionActive = selectedKeys.length > 0;
+  const allSelected = rows.length > 0 && selectedRows.length === rows.length;
+  const someSelected = selectedRows.length > 0 && !allSelected;
   const pendingDeleteKey = pendingDelete
     ? businessFields
         .filter((field) => field.primary_key)
@@ -176,6 +189,8 @@ export function RecordsPanel({
     setError("");
     setRows(data.items);
     setTotal(data.total);
+    setSelectedKeys([]);
+    setOpenActions(null);
   }
   loadRef.current = load;
 
@@ -441,6 +456,60 @@ export function RecordsPanel({
             В справочнике пока нет записей.
           </p>
         )}
+      {selectionActive && (
+        <div
+          data-testid="bulk-bar"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2"
+        >
+          <span data-testid="bulk-count" role="status">
+            Выбрано: {selectedKeys.length}
+          </span>
+          <Button
+            data-testid="bulk-export"
+            variant="secondary"
+            onClick={() => {
+              const header = visibleFields.map((field) => field.name).join(",");
+              const lines = selectedRows.map((row) =>
+                visibleFields
+                  .map((field) => {
+                    let text = String(row[field.name] ?? "");
+                    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+                    return /[",\n]/.test(text)
+                      ? `"${text.replaceAll('"', '""')}"`
+                      : text;
+                  })
+                  .join(","),
+              );
+              const blob = new Blob([[header, ...lines].join("\n")], {
+                type: "text/csv;charset=utf-8",
+              });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = `${dictionary.name}-selected.csv`;
+              link.click();
+              URL.revokeObjectURL(url);
+            }}
+          >
+            Экспорт выбранных
+          </Button>
+          <Button
+            data-testid="bulk-delete"
+            variant="destructive"
+            disabled={!writable}
+            onClick={() => setPendingBulkDelete(true)}
+          >
+            Удалить выбранные
+          </Button>
+          <Button
+            data-testid="bulk-clear"
+            variant="ghost"
+            onClick={() => setSelectedKeys([])}
+          >
+            Снять выбор
+          </Button>
+        </div>
+      )}
       {filteredEmpty && (
         <div
           data-testid="records-no-match"
@@ -459,6 +528,20 @@ export function RecordsPanel({
       <Table data-testid="records-table" data-density={density}>
         <TableHeader>
           <TableRow>
+            <TableHead className={cellPad}>
+              <Checkbox
+                data-testid="select-all-records"
+                aria-label="Выбрать все записи на странице"
+                checked={
+                  allSelected ? true : someSelected ? "indeterminate" : false
+                }
+                onCheckedChange={(checked) =>
+                  setSelectedKeys(
+                    checked === true ? rows.map((row) => rowKey(row)) : [],
+                  )
+                }
+              />
+            </TableHead>
             {visibleFields.map((field) => (
               <TableHead
                 key={field.name}
@@ -500,6 +583,20 @@ export function RecordsPanel({
         <TableBody>
           {rows.map((row, index) => (
             <TableRow key={index}>
+              <TableCell className={cellPad}>
+                <Checkbox
+                  data-testid={`select-record-${rowKey(row)}`}
+                  aria-label={`Выбрать запись ${rowKey(row)}`}
+                  checked={selectedKeys.includes(rowKey(row))}
+                  onCheckedChange={(checked) =>
+                    setSelectedKeys((current) =>
+                      checked === true
+                        ? [...current, rowKey(row)]
+                        : current.filter((key) => key !== rowKey(row)),
+                    )
+                  }
+                />
+              </TableCell>
               {visibleFields.map((field) => (
                 <TableCell key={field.name} className={cellPad}>
                   {displayValue(field, row[field.name])}
@@ -515,6 +612,7 @@ export function RecordsPanel({
                       variant="secondary"
                       data-testid="record-actions"
                       aria-label="Действия"
+                      disabled={selectionActive}
                     >
                       Действия
                     </Button>
@@ -776,6 +874,43 @@ export function RecordsPanel({
           </p>
         ) : null}
       </ConfirmDialog>
+      <ConfirmDialog
+        open={pendingBulkDelete}
+        title="Удалить выбранные записи?"
+        description={`Будут удалены выбранные записи: ${selectedKeys.length}.`}
+        onCancel={() => setPendingBulkDelete(false)}
+        onConfirm={() => {
+          const chosen = selectedRows;
+          setPendingBulkDelete(false);
+          const effective = effectiveUtc();
+          if (effective === null) return;
+          void (async () => {
+            try {
+              for (const row of chosen) {
+                await api.deleteRecord(
+                  dictionary.name,
+                  row,
+                  "удаление",
+                  effective,
+                );
+              }
+              setSelectedKeys([]);
+              await loadRef.current();
+            } catch (err) {
+              try {
+                await loadRef.current();
+              } catch {
+                /* list stays as-is if reload fails */
+              }
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : "Не удалось удалить записи",
+              );
+            }
+          })();
+        }}
+      />
     </div>
   );
 }

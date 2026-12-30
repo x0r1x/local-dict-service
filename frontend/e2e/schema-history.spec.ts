@@ -60,7 +60,13 @@ test("сохранение схемы SCD2 не теряет колонки ин
   await createDictionary(page, { name, historized: true });
   await page.getByTestId("tab-schema").click();
   await page.getByTestId("schema-doc-1").fill("Название");
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/dictionaries/${name}/schema`) &&
+      response.request().method() === "PUT",
+  );
   await page.getByTestId("save-schema").click();
+  expect((await saved).ok()).toBeTruthy();
   await page.getByTestId("tab-records").click();
   await expect(
     page.getByRole("columnheader", { name: "valid_from_dttm" }),

@@ -190,9 +190,12 @@ class IcebergDictionaryStore:
             return self._locks.setdefault(name, threading.RLock())
 
     @contextmanager
-    def exclusive_write(self, name: str, expected_snapshot_id: int | None) -> Iterator[None]:
+    def exclusive_write(self, name: str, expected_snapshot_id: int | None | str) -> Iterator[None]:
         with self._lock(name):
-            if expected_snapshot_id is not None:
+            if expected_snapshot_id == "absent":
+                if self.get_dictionary(name).current_snapshot_id is not None:
+                    raise PreconditionError()
+            elif expected_snapshot_id is not None:
                 current = self.get_dictionary(name).current_snapshot_id
                 if current != expected_snapshot_id:
                     raise PreconditionError()

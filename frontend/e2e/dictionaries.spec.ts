@@ -1,5 +1,12 @@
 import { expect, test } from "./fixtures";
-import { confirmAction, createDictionary, login, uniqueName } from "./helpers";
+import {
+  confirmAction,
+  createDictionary,
+  createSnapshotlessDictionary,
+  login,
+  openDictionary,
+  uniqueName,
+} from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await login(page, "admin", "admin");
@@ -54,6 +61,44 @@ test("схема без ключа и с повторным полем откл�
   );
   await page.getByTestId("create-cancel").click();
   await expect(page.getByTestId("dict-name")).toHaveCount(0);
+});
+
+test("пустой справочник виден в каталоге и удаляется отовсюду", async ({
+  page,
+}) => {
+  const name = uniqueName("ui_empty");
+  createSnapshotlessDictionary(name);
+  await page.reload();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.getByTestId("catalog-search").fill(name);
+  await expect(page.getByTestId(`dict-link-${name}`)).toBeVisible();
+  await openDictionary(page, name);
+  await expect(page.getByTestId("records-empty")).toHaveText(
+    "В справочнике пока нет записей.",
+  );
+  await page.getByTestId("delete-dictionary").click();
+  await confirmAction(page, true);
+  await expect(page.getByTestId(`dict-link-${name}`)).toHaveCount(0);
+  const tokenBody = new URLSearchParams({
+    grant_type: "password",
+    client_id: "dict-e2e",
+    client_secret: "dict-e2e-secret",
+    username: "admin",
+    password: "admin",
+  });
+  const tokenResponse = await fetch(
+    "http://localhost:8081/realms/dictionaries/protocol/openid-connect/token",
+    { method: "POST", body: tokenBody },
+  );
+  const token = ((await tokenResponse.json()) as { access_token: string })
+    .access_token;
+  const gone = await fetch(
+    `http://localhost:8080/api/v1/dictionaries/${name}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+  expect(gone.status).toBe(404);
 });
 
 test("удаление таблицы подтверждается и отменяется", async ({ page }) => {

@@ -343,6 +343,14 @@ export function RecordsPanel({
           </Table>
         </SheetContent>
       </Sheet>
+      {(dictionary.record_count ?? total) === 0 && total === 0 && (
+        <p
+          data-testid="records-empty"
+          className="text-sm text-muted-foreground"
+        >
+          В справочнике пока нет записей.
+        </p>
+      )}
       <Table data-testid="records-table">
         <TableHeader>
           <TableRow>

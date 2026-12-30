@@ -23,8 +23,11 @@ class InMemoryDictionaryStore:
         self._next_snapshot = 1
 
     @contextmanager
-    def exclusive_write(self, name: str, expected_snapshot_id: int | None) -> Iterator[None]:
-        if expected_snapshot_id is not None:
+    def exclusive_write(self, name: str, expected_snapshot_id: int | None | str) -> Iterator[None]:
+        if expected_snapshot_id == "absent":
+            if self.get_dictionary(name).current_snapshot_id is not None:
+                raise PreconditionError()
+        elif expected_snapshot_id is not None:
             current = self.get_dictionary(name).current_snapshot_id
             if current != expected_snapshot_id:
                 raise PreconditionError()

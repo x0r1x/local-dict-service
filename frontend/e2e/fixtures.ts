@@ -28,20 +28,43 @@ export const test = base.extend({
     for (const item of items) {
       if (!item.name.startsWith("ui_") && item.name !== "forbidden_dict")
         continue;
-      const current = await fetch(
-        `${origin}/api/v1/dictionaries/${item.name}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      );
-      const etag = current.headers.get("ETag");
-      await fetch(`${origin}/api/v1/dictionaries/${item.name}`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(etag ? { "If-Match": etag } : {}),
-        },
-      });
+      let deleted = false;
+      let lastStatus = 0;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const current = await fetch(
+          `${origin}/api/v1/dictionaries/${item.name}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          },
+        );
+        if (current.status === 404) {
+          deleted = true;
+          break;
+        }
+        const etag = current.headers.get("ETag");
+        if (!etag) {
+          throw new Error(`Нет ETag для очистки ${item.name}`);
+        }
+        const response = await fetch(
+          `${origin}/api/v1/dictionaries/${item.name}`,
+          {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "If-Match": etag,
+            },
+          },
+        );
+        lastStatus = response.status;
+        if (response.ok || response.status === 404) {
+          deleted = true;
+          break;
+        }
+        if (response.status !== 412) break;
+      }
+      if (!deleted) {
+        throw new Error(`Не удалось удалить ${item.name}: ${lastStatus}`);
+      }
     }
   },
 });

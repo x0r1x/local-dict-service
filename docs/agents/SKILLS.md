@@ -1,23 +1,21 @@
 # Навыки агентов
 
-Копии навыков и лицензий пакетов в репозитории нет. Файлы ролей ссылаются на навыки по имени, например `superpowers:test-driven-development` и `ponytail-review`.
-
-`.cursor/rules/ponytail.mdc` скопирован без правок из DietrichGebert/ponytail `v5.4.0`, коммит `4b36f09c2754e7663f93afe1ee8b79b684e59356`, лицензия MIT.
+Копии навыков, пакетов и лицензий в репозитории нет. Файлы ролей ссылаются на навыки по имени из облачного каталога, например `test-driven-development` и `ponytail-review`.
 
 ## Superpowers
 
-- Что: плагин Cursor Marketplace `obra/superpowers`, навыки Superpowers.
-- Версия: `v7.1.0` или новее.
+- Что: плагин Cursor Marketplace `obra/superpowers`.
+- Имена: `using-superpowers`, `brainstorming`, `writing-plans`, `executing-plans`, `test-driven-development`, `verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `systematic-debugging`, `using-git-worktrees`, `dispatching-parallel-agents`, `subagent-driven-development`, `finishing-a-development-branch`, `writing-skills`.
 - Кто ставит: владелец.
 - Как: в чате агента Cursor `/add-plugin superpowers`, либо найти Superpowers в маркетплейсе и установить для аккаунта.
 
 ## Ponytail
 
-- Что: личные навыки владельца `ponytail-review`, `ponytail-audit` и `ponytail-debt`, синхронизированные в облако.
-- Версия: [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) `v5.4.0` или новее.
-- Как: положить эти навыки в `~/.cursor/skills/` и включить Settings → Agents → Sync Skills for Cloud Agents.
+- Что: общая библиотека навыков владельца.
+- Имена: `ponytail`, `ponytail-review`, `ponytail-audit`, `ponytail-debt`, `ponytail-gain`, `ponytail-help`, `ponytail-task-to-pr`.
+- Как: навыки синхронизированы в облако для агентов. `ponytail-task-to-pr` загружается только по явному вызову владельца.
 
-Облачные агенты не копируют `~/.agents/skills`. Уже запущенный агент держит версии плагинов, с которыми стартовал. После установки или синхронизации нужен новый агент.
+Облачные агенты не копируют пакеты в репозиторий. Уже запущенный агент держит версии плагинов, с которыми стартовал. После установки или синхронизации нужен новый агент.
 
 ## Если навык недоступен
 

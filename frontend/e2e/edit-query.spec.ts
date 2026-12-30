@@ -1,5 +1,11 @@
 import { expect, test } from "./fixtures";
-import { chooseOption, createDictionary, login, uniqueName } from "./helpers";
+import {
+  chooseOption,
+  clickRowAction,
+  createDictionary,
+  login,
+  uniqueName,
+} from "./helpers";
 
 test("правка записи: успех, типы, обязательность, ключ, уникальность, длина и отмена", async ({
   page,
@@ -33,12 +39,12 @@ test("правка записи: успех, типы, обязательнос�
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("Вторая");
 
-  await page.getByTestId("record-edit").first().click();
+  await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Исправленная");
   await page.getByTestId("record-save").click();
   await expect(page.getByTestId("records-table")).toContainText("Исправленная");
 
-  await page.getByTestId("record-edit").first().click();
+  await clickRowAction(page, "record-edit");
   await page.getByTestId("field-qty").fill("abc");
   await page.getByTestId("record-save").click();
   await expect(page.getByTestId("records-error")).toContainText(
@@ -74,7 +80,7 @@ test("правка записи: успех, типы, обязательнос�
     "1000",
   );
 
-  await page.getByTestId("record-edit").first().click();
+  await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Черновик");
   await page.getByTestId("record-cancel").click();
   await expect(page.getByTestId("field-name")).toHaveValue("");
@@ -91,7 +97,7 @@ test("будущая дата действия и некорректная да�
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("Сейчас");
 
-  await page.getByTestId("record-edit").click();
+  await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Потом");
   await page.getByTestId("effective-at").fill("01.01.2099 00:00");
   await page.getByTestId("record-save").click();

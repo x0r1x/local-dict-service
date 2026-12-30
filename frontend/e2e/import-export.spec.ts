@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   chooseOption,
+  clickRowAction,
   createDictionary,
   login,
   uniqueName,
@@ -131,7 +132,7 @@ test("замена SCD2 закрывает пропавшие ключи, Excel 
   await expect(page.getByTestId("records-table")).toContainText("H-1");
   await expect(page.getByTestId("records-table")).not.toContainText("H-2");
 
-  await page.getByTestId("record-versions").first().click();
+  await clickRowAction(page, "record-versions");
   await expect(page.getByTestId("record-history")).toBeVisible();
   await page.getByTestId("history-close").click();
 

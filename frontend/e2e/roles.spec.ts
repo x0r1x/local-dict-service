@@ -50,8 +50,9 @@ test("viewer видит отключённые действия записи", a
   await openDictionary(page, "products");
   await expect(page.getByTestId("delete-dictionary")).toHaveCount(0);
   await expect(page.getByTestId("tab-import")).toBeDisabled();
-  await expect(page.getByTestId("record-edit").first()).toBeDisabled();
-  await expect(page.getByTestId("record-delete").first()).toBeDisabled();
+  await page.getByTestId("record-actions").first().click();
+  await expect(page.getByTestId("record-edit")).toBeDisabled();
+  await expect(page.getByTestId("record-delete")).toBeDisabled();
   await expect(page.getByTestId("record-insert")).toBeDisabled();
   await expect(page.getByTestId("viewer-readonly")).toHaveText(
     "Просмотр, поиск и выгрузка доступны. Изменение записей недоступно.",

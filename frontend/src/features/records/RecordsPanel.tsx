@@ -67,6 +67,8 @@ export function RecordsPanel({
     string,
     unknown
   > | null>(null);
+  const [deleteKey, setDeleteKey] = useState("");
+  const [openActions, setOpenActions] = useState<number | null>(null);
   const [editingKey, setEditingKey] = useState<Record<string, string> | null>(
     null,
   );
@@ -131,6 +133,12 @@ export function RecordsPanel({
   );
   const cellPad = density === "compact" ? "py-1" : "py-2";
   const filteredEmpty = total === 0 && Boolean(search || filterValue);
+  const pendingDeleteKey = pendingDelete
+    ? businessFields
+        .filter((field) => field.primary_key)
+        .map((field) => String(pendingDelete[field.name] ?? ""))
+        .join(" / ")
+    : "";
   const fieldOptions = dictionary.fields.map((field) => ({
     value: field.name,
     label: field.name,
@@ -486,7 +494,7 @@ export function RecordsPanel({
                 </button>
               </TableHead>
             ))}
-            <TableHead></TableHead>
+            <TableHead className="sticky right-0 bg-card"></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -497,62 +505,85 @@ export function RecordsPanel({
                   {displayValue(field, row[field.name])}
                 </TableCell>
               ))}
-              <TableCell className={cellPad}>
-                <div className="flex gap-2">
-                  {dictionary.historized && (
+              <TableCell className={`${cellPad} sticky right-0 bg-card`}>
+                <Popover
+                  open={openActions === index}
+                  onOpenChange={(open) => setOpenActions(open ? index : null)}
+                >
+                  <PopoverTrigger asChild>
                     <Button
                       variant="secondary"
-                      data-testid="record-versions"
-                      onClick={() => {
-                        const key = Object.fromEntries(
-                          businessFields
-                            .filter((field) => field.primary_key)
-                            .map((field) => [
+                      data-testid="record-actions"
+                      aria-label="Действия"
+                    >
+                      Действия
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-40">
+                    <div className="flex flex-col gap-1">
+                      <Button
+                        variant="ghost"
+                        data-testid="record-edit"
+                        disabled={!writable}
+                        onClick={() => {
+                          setOpenActions(null);
+                          const next = Object.fromEntries(
+                            businessFields.map((field) => [
                               field.name,
                               String(row[field.name] ?? ""),
                             ]),
-                        );
-                        api
-                          .recordHistory(dictionary.name, key)
-                          .then(setHistory)
-                          .catch((err: Error) => setError(err.message));
-                      }}
-                    >
-                      Версии
-                    </Button>
-                  )}
-                  <Button
-                    variant="secondary"
-                    data-testid="record-edit"
-                    disabled={!writable}
-                    onClick={() => {
-                      const next = Object.fromEntries(
-                        businessFields.map((field) => [
-                          field.name,
-                          String(row[field.name] ?? ""),
-                        ]),
-                      );
-                      setDraft(next);
-                      setEditingKey(
-                        Object.fromEntries(
-                          businessFields
-                            .filter((field) => field.primary_key)
-                            .map((field) => [field.name, next[field.name]]),
-                        ),
-                      );
-                    }}
-                  >
-                    Изменить
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    data-testid="record-delete"
-                    disabled={!writable}
-                    onClick={() => setPendingDelete(row)}
-                  >
-                    Удалить
-                  </Button>
-                </div>
+                          );
+                          setDraft(next);
+                          setEditingKey(
+                            Object.fromEntries(
+                              businessFields
+                                .filter((field) => field.primary_key)
+                                .map((field) => [field.name, next[field.name]]),
+                            ),
+                          );
+                        }}
+                      >
+                        Изменить
+                      </Button>
+                      {dictionary.historized && (
+                        <Button
+                          variant="ghost"
+                          data-testid="record-versions"
+                          onClick={() => {
+                            setOpenActions(null);
+                            const key = Object.fromEntries(
+                              businessFields
+                                .filter((field) => field.primary_key)
+                                .map((field) => [
+                                  field.name,
+                                  String(row[field.name] ?? ""),
+                                ]),
+                            );
+                            api
+                              .recordHistory(dictionary.name, key)
+                              .then(setHistory)
+                              .catch((err: Error) => setError(err.message));
+                          }}
+                        >
+                          Версии
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        data-testid="record-delete"
+                        disabled={!writable}
+                        className="text-destructive"
+                        onClick={() => {
+                          setOpenActions(null);
+                          setDeleteKey("");
+                          setPendingDelete(row);
+                        }}
+                      >
+                        Удалить
+                      </Button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
               </TableCell>
             </TableRow>
           ))}
@@ -708,12 +739,17 @@ export function RecordsPanel({
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Удалить запись?"
-        description="Запись будет удалена из текущего состояния справочника."
-        onCancel={() => setPendingDelete(null)}
+        description={`Запись будет удалена из текущего состояния справочника. Введите ключ ${pendingDeleteKey}.`}
+        confirmDisabled={deleteKey !== pendingDeleteKey}
+        onCancel={() => {
+          setPendingDelete(null);
+          setDeleteKey("");
+        }}
         onConfirm={() => {
           const row = pendingDelete;
+          if (!row || deleteKey !== pendingDeleteKey) return;
           setPendingDelete(null);
-          if (!row) return;
+          setDeleteKey("");
           const effective = effectiveUtc();
           if (effective === null) return;
           api
@@ -721,7 +757,25 @@ export function RecordsPanel({
             .then(() => loadRef.current())
             .catch((err: Error) => setError(err.message));
         }}
-      />
+      >
+        <label className="flex flex-col gap-1 text-sm">
+          Ключ записи
+          <Input
+            data-testid="delete-key"
+            aria-label="Ключ записи"
+            value={deleteKey}
+            onChange={(event) => setDeleteKey(event.target.value)}
+          />
+        </label>
+        {deleteKey && deleteKey !== pendingDeleteKey ? (
+          <p
+            data-testid="delete-key-error"
+            className="text-sm text-destructive"
+          >
+            Ключ не совпадает.
+          </p>
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

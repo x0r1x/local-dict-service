@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,12 +14,16 @@ export function ConfirmDialog({
   open,
   title,
   description,
+  confirmDisabled = false,
+  children,
   onCancel,
   onConfirm,
 }: {
   open: boolean;
   title: string;
   description: string;
+  confirmDisabled?: boolean;
+  children?: ReactNode;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -29,11 +34,16 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {children}
         <AlertDialogFooter>
           <AlertDialogCancel data-testid="confirm-cancel" onClick={onCancel}>
             Отмена
           </AlertDialogCancel>
-          <AlertDialogAction data-testid="confirm-accept" onClick={onConfirm}>
+          <AlertDialogAction
+            data-testid="confirm-accept"
+            disabled={confirmDisabled}
+            onClick={onConfirm}
+          >
             Подтвердить
           </AlertDialogAction>
         </AlertDialogFooter>

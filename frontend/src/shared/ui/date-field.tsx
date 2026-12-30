@@ -48,7 +48,9 @@ export function DateField({
 }) {
   const [text, setText] = useState(toDisplay(value));
   const [invalid, setInvalid] = useState(false);
+  const [open, setOpen] = useState(false);
   const selected = value ? parse(value, "yyyy-MM-dd", new Date()) : undefined;
+  const selectedOk = selected && !Number.isNaN(selected.getTime());
 
   useEffect(() => {
     setText(toDisplay(value));
@@ -86,13 +88,14 @@ export function DateField({
           onInvalidChange?.(true);
         }}
       />
-      <Popover>
+      <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
             type="button"
             variant="outline"
             size="icon"
             disabled={disabled}
+            data-testid={`${testId}-calendar`}
             aria-label="Открыть календарь"
           >
             <CalendarIcon />
@@ -100,17 +103,16 @@ export function DateField({
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="start">
           <Calendar
+            key={value || "empty"}
             mode="single"
             locale={ru}
-            selected={
-              selected && !Number.isNaN(selected.getTime())
-                ? selected
-                : undefined
-            }
+            defaultMonth={selectedOk ? selected : undefined}
+            selected={selectedOk ? selected : undefined}
             onSelect={(date) => {
               setInvalid(false);
               onInvalidChange?.(false);
               onChange(date ? format(date, "yyyy-MM-dd") : "");
+              setOpen(false);
             }}
           />
         </PopoverContent>

@@ -42,3 +42,22 @@ test("очистка cookie сессии возвращает на вход", as
   await page.goto("/");
   await expect(page.locator("#username")).toBeVisible();
 });
+
+test("обрыв выхода из Keycloak показывает ошибку и оставляет сессию", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await page.route("**/openid-connect/logout**", (route) => route.abort());
+  await page.getByTestId("user-menu").click();
+  await page.getByTestId("logout").click();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await expect(
+    page
+      .getByTestId("auth-error")
+      .or(page.getByTestId("workspace-error"))
+      .or(
+        page.getByText(/не удалось выйти|выход недоступен|сервис недоступен/i),
+      ),
+  ).toBeVisible();
+  await expect(page.locator("#username")).toHaveCount(0);
+});

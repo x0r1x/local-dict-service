@@ -59,6 +59,31 @@ test("тема сохраняется после перезагрузки, Swagg
   await expect(popup.getByText("Local Dictionary Service API")).toBeVisible();
 });
 
+test("Swagger на узком экране и схема OpenAPI", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  await expect(page.getByTestId("swagger-link")).toBeVisible();
+  const popupPromise = page.waitForEvent("popup");
+  await page.getByTestId("swagger-link").click();
+  const popup = await popupPromise;
+  await expect(popup.getByText("Local Dictionary Service API")).toBeVisible();
+  const schema = await popup.request.get("/api/v1/openapi.json");
+  expect(schema.ok()).toBeTruthy();
+  const body = (await schema.json()) as { info?: { title?: string } };
+  expect(body.info?.title).toBe("Local Dictionary Service API");
+});
+
+test("обрыв документации API не открывает Swagger", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await page.route("**/api/v1/docs**", (route) => route.abort());
+  const popupPromise = page.waitForEvent("popup");
+  await page.getByTestId("swagger-link").click();
+  const popup = await popupPromise;
+  await expect(popup.getByText("Local Dictionary Service API")).toHaveCount(0);
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await expect(page.getByTestId("swagger-link")).toBeVisible();
+});
+
 test("недоступный backend показывает понятную ошибку", async ({ page }) => {
   await login(page, "admin", "admin");
   await page.route("**/api/v1/dictionaries", (route) => route.abort());

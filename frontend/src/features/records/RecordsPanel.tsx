@@ -74,6 +74,7 @@ export function RecordsPanel({
   const [history, setHistory] = useState<Record<string, unknown>[] | null>(
     null,
   );
+  const [historyError, setHistoryError] = useState("");
   const [saving, setSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Record<
     string,
@@ -339,6 +340,15 @@ export function RecordsPanel({
   }
   loadRef.current = load;
 
+  async function goToPage(next: number) {
+    try {
+      await load({ page: next });
+      setPage(next);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   useEffect(() => {
     api
       .getDictionary(dictionary.name)
@@ -567,7 +577,12 @@ export function RecordsPanel({
         )}
       <Sheet
         open={history !== null}
-        onOpenChange={(open) => !open && setHistory(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setHistory(null);
+            setHistoryError("");
+          }
+        }}
       >
         <SheetContent
           className="w-full overflow-y-auto sm:max-w-3xl"
@@ -593,8 +608,11 @@ export function RecordsPanel({
                 );
                 api
                   .recordHistory(dictionary.name, key, "day")
-                  .then(setHistory)
-                  .catch((err: Error) => setError(err.message));
+                  .then((rows) => {
+                    setHistory(rows);
+                    setHistoryError("");
+                  })
+                  .catch((err: Error) => setHistoryError(err.message));
               }}
             >
               По дням
@@ -602,11 +620,17 @@ export function RecordsPanel({
             <Button
               variant="secondary"
               data-testid="history-close"
-              onClick={() => setHistory(null)}
+              onClick={() => {
+                setHistory(null);
+                setHistoryError("");
+              }}
             >
               Закрыть
             </Button>
           </div>
+          {historyError && (
+            <div className="px-4 text-destructive">{historyError}</div>
+          )}
           <Table>
             <TableHeader>
               <TableRow>
@@ -835,7 +859,10 @@ export function RecordsPanel({
                             );
                             api
                               .recordHistory(dictionary.name, key)
-                              .then(setHistory)
+                              .then((rows) => {
+                                setHistoryError("");
+                                setHistory(rows);
+                              })
                               .catch((err: Error) => setError(err.message));
                           }}
                         >
@@ -869,7 +896,7 @@ export function RecordsPanel({
           variant="secondary"
           data-testid="page-prev"
           disabled={page <= 1}
-          onClick={() => setPage(page - 1)}
+          onClick={() => goToPage(page - 1)}
         >
           Назад
         </Button>
@@ -883,7 +910,7 @@ export function RecordsPanel({
           variant="secondary"
           data-testid="page-next"
           disabled={page * pageSize >= total}
-          onClick={() => setPage(page + 1)}
+          onClick={() => goToPage(page + 1)}
         >
           Вперёд
         </Button>

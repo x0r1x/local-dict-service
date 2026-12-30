@@ -288,3 +288,45 @@ test("клавиатура удерживает фокус в панели и з
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("record-panel")).toHaveCount(0);
 });
+
+test("календарь поля даты в панели имеет testid и выбирает день", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_datecal");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  await openCreatePanel(page);
+  await expect(page.getByTestId("field-released-calendar")).toBeVisible();
+  await page.getByTestId("field-released-calendar").click();
+  await expect(page.getByRole("grid")).toBeVisible();
+  await page.getByRole("gridcell").filter({ hasText: /^10$/ }).first().click();
+  await expect(page.getByTestId("field-released")).toHaveValue(
+    /10\.\d{2}\.\d{4}/,
+  );
+  await expect(page.getByRole("grid")).toHaveCount(0);
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+});
+
+test("календарь даты действия сохраняет время и выбирает високосный день", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_leap");
+  await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
+  await page.getByTestId("effective-at").fill("10.02.2024 08:00");
+  await page.getByTestId("effective-at-calendar").click();
+  await expect(page.getByRole("grid")).toBeVisible();
+  await page.getByRole("gridcell").filter({ hasText: /^29$/ }).click();
+  await expect(page.getByTestId("effective-at")).toHaveValue(
+    "29.02.2024 08:00",
+  );
+  await page.getByTestId("effective-at-calendar").click();
+  await page.getByRole("button", { name: /next month|следующ/i }).click();
+  await page.getByRole("gridcell").filter({ hasText: /^1$/ }).first().click();
+  await expect(page.getByTestId("effective-at")).toHaveValue(
+    "01.03.2024 08:00",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId("effective-at-calendar")).toBeVisible();
+});

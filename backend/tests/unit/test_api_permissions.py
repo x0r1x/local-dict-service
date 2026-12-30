@@ -125,3 +125,19 @@ def test_permission_matrix_for_mutations() -> None:
         files={"file": ("x.csv", b"code,name\nRU,RU\n", "text/csv")},
     ).status_code == 403
     assert client.get("/api/v1/dictionaries/countries/records", headers=auth("viewer-token")).status_code == 200
+
+
+def test_editor_and_viewer_cannot_list_schemas() -> None:
+    client = make_client()
+    assert client.get("/api/v1/schemas", headers=auth("user-token")).status_code == 403
+    assert client.get("/api/v1/schemas", headers=auth("viewer-token")).status_code == 403
+    denied = client.post(
+        "/api/v1/dictionaries",
+        headers=auth("user-token"),
+        json={
+            "name": "regions",
+            "schema": "dicts",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+        },
+    )
+    assert denied.status_code == 403

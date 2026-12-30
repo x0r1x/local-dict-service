@@ -571,3 +571,92 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     assert after_csv
     assert after_delete
     assert datetime.now(UTC)
+
+
+def test_stand_schemas_qualified_names_and_forbidden_create(stack: None) -> None:
+    admin = Api(_password_token("admin", "admin"))
+    editor = Api(_password_token("editor", "editor"))
+    viewer = Api(_password_token("viewer", "viewer"))
+
+    listed = admin.request("GET", "/api/v1/schemas")
+    assert listed.status_code == 200, listed.text
+    names = [item["name"] for item in listed.json()["items"]]
+    assert names == ["default", "dicts", "ops"]
+
+    countries = admin.request("GET", "/api/v1/dictionaries/countries")
+    assert countries.status_code == 200, countries.text
+    body = countries.json()
+    assert body["schema"] == "dicts"
+    assert body["qualified_name"] == "dicts.countries"
+
+    created = admin.request(
+        "POST",
+        "/api/v1/dictionaries",
+        json={
+            "name": "e2e_regions",
+            "schema": "ops",
+            "title": "Регионы",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+            "comment": "create in ops",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["schema"] == "ops"
+    assert created.json()["qualified_name"] == "ops.e2e_regions"
+
+    missing_field = admin.request(
+        "POST",
+        "/api/v1/dictionaries",
+        json={
+            "name": "e2e_noschema",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+        },
+    )
+    assert missing_field.status_code == 422, missing_field.text
+    assert missing_field.headers["content-type"].startswith("application/problem+json")
+
+    unavailable = admin.request(
+        "POST",
+        "/api/v1/dictionaries",
+        json={
+            "name": "e2e_missing",
+            "schema": "missing_schema",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+        },
+    )
+    assert unavailable.status_code == 403, unavailable.text
+    assert unavailable.headers["content-type"].startswith("application/problem+json")
+    assert "недоступна" in unavailable.json()["detail"]
+
+    duplicate = admin.request(
+        "POST",
+        "/api/v1/dictionaries",
+        json={
+            "name": "e2e_regions",
+            "schema": "dicts",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+        },
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+    assert editor.request("GET", "/api/v1/schemas").status_code == 403
+    assert viewer.request("GET", "/api/v1/schemas").status_code == 403
+
+    logs = subprocess.run(
+        [*COMPOSE, "logs", "app"],
+        check=True,
+        cwd=ROOT / "deploy",
+        capture_output=True,
+        text=True,
+        env={**os.environ, "KEYCLOAK_PORT": "18081"},
+    )
+    assert "create_" + "namespace" not in logs.stdout
+    assert "create_" + "namespace" not in logs.stderr
+
+    deleted = admin.request(
+        "DELETE",
+        "/api/v1/dictionaries/e2e_regions",
+        headers={"If-Match": admin.etag("e2e_regions")},
+    )
+    assert deleted.status_code == 204, deleted.text
+

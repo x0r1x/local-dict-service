@@ -51,6 +51,78 @@ def test_create_crud_and_history() -> None:
     assert page.items[0]["name"] == "Россия"
 
 
+class RecordingQueryEngine:
+    def __init__(self) -> None:
+        self.refreshed: list[tuple[str, str]] = []
+
+    def refresh_table(self, namespace: str, table: str, *, invalidate: bool = False) -> None:
+        self.refreshed.append((namespace, table))
+
+
+def make_schema_service(schemas: list[str], engine: RecordingQueryEngine | None = None) -> DictionaryService:
+    store = InMemoryDictionaryStore(schemas=schemas)
+    files = TabularFileAdapter()
+    return DictionaryService(store, store, engine or NoOpQueryEngine(), files, files, "dicts")
+
+
+def test_list_schemas_requires_create_permission() -> None:
+    service = make_schema_service(["ops", "dicts"])
+    assert service.list_schemas(ADMIN) == ["dicts", "ops"]
+    try:
+        service.list_schemas(USER)
+        raise AssertionError("editor must not list schemas")
+    except ForbiddenError:
+        pass
+    try:
+        service.list_schemas(VIEWER)
+        raise AssertionError("viewer must not list schemas")
+    except ForbiddenError:
+        pass
+
+
+def test_create_dictionary_in_chosen_schema() -> None:
+    engine = RecordingQueryEngine()
+    service = make_schema_service(["default", "dicts", "ops"], engine)
+    created = service.create_dictionary(
+        ADMIN,
+        name="regions",
+        title="Регионы",
+        description="",
+        fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
+        comment="create",
+        schema="ops",
+    )
+    assert created.schema == "ops"
+    assert created.qualified_name == "ops.regions"
+    assert ("ops", "regions") in engine.refreshed
+
+
+def test_duplicate_dictionary_name_across_schemas() -> None:
+    service = make_schema_service(["dicts", "ops"])
+    service.create_dictionary(
+        ADMIN,
+        name="regions",
+        title="Регионы",
+        description="",
+        fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
+        comment="create",
+        schema="dicts",
+    )
+    try:
+        service.create_dictionary(
+            ADMIN,
+            name="regions",
+            title="Регионы",
+            description="",
+            fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
+            comment="create",
+            schema="ops",
+        )
+        raise AssertionError("same name in another schema must conflict")
+    except Exception as exc:
+        assert exc.__class__.__name__ == "ConflictError"
+
+
 def test_viewer_cannot_write() -> None:
     service = make_service()
     service.create_dictionary(

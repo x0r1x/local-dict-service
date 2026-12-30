@@ -1,0 +1,163 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "./fixtures";
+import {
+  clickRowAction,
+  closeRecordPanel,
+  createDictionary,
+  login,
+  openCreatePanel,
+  openDictionary,
+  uniqueName,
+} from "./helpers";
+
+async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .analyze();
+  const serious = results.violations.filter((item) =>
+    ["critical", "serious"].includes(item.impact || ""),
+  );
+  expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);
+}
+
+test("создание и правка открываются в правой панели", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await expect(page.getByTestId("record-form")).toHaveCount(0);
+  await expect(page.getByTestId("records-table")).toBeVisible();
+
+  await openCreatePanel(page);
+  await expect(page.getByTestId("records-table")).toBeVisible();
+  await expect(page.getByTestId("record-panel")).toContainText("Новая запись");
+  await expect(page.getByTestId("record-panel")).toContainText(
+    "Код ISO 3166-1 alpha-2 *",
+  );
+  await expect(page.getByTestId("record-panel")).toContainText("Название *");
+  await page.getByTestId("record-panel-close").click();
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+
+  await clickRowAction(page, "record-edit");
+  await expect(page.getByTestId("record-panel")).toContainText("Запись");
+  await expect(page.getByTestId("field-code")).toBeDisabled();
+  await expect(page.getByTestId("field-code-locked")).toHaveText(
+    "Первичный ключ после создания не меняется.",
+  );
+  await expect(page.getByTestId("field-name")).toBeEnabled();
+  await closeRecordPanel(page);
+});
+
+test("кнопки панели: календарь, ссылка сводки, отмена и закрытие", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_panel");
+  await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("record-error-summary")).toBeFocused();
+  await page
+    .getByTestId("record-error-summary")
+    .getByRole("link")
+    .first()
+    .click();
+  await expect(page.getByTestId("field-code")).toBeFocused();
+
+  await page.getByTestId("effective-at-calendar").click();
+  await expect(page.getByRole("grid")).toBeVisible();
+  await page.getByRole("gridcell").filter({ hasText: /^10$/ }).first().click();
+  await expect(page.getByTestId("effective-at")).toHaveValue(
+    /10\.\d{2}\.\d{4} 00:00/,
+  );
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+
+  await page.getByTestId("field-code").fill("P-1");
+  await page.getByTestId("field-name").fill("Панель");
+  await page.getByTestId("effective-at").fill("10.06.2024 08:00");
+  await page.getByTestId("record-cancel").click();
+  await expect(page.getByTestId("confirm-accept")).toBeVisible();
+  await page.getByTestId("confirm-cancel").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("Панель");
+
+  await openCreatePanel(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+});
+
+test("устаревший If-Match и отсутствие заголовка остаются в панели", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_pre");
+  await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
+  await page.route(`**/api/v1/dictionaries/${name}/records`, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    const headers = { ...route.request().headers() };
+    delete headers["if-match"];
+    await route.continue({ headers });
+  });
+  await page.getByTestId("field-code").fill("M-1");
+  await page.getByTestId("field-name").fill("Без метки");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("record-error-summary")).toContainText(
+    "Требуется заголовок If-Match с ETag текущего снимка",
+  );
+  await page.unroute(`**/api/v1/dictionaries/${name}/records`);
+  await closeRecordPanel(page);
+});
+
+test("наблюдатель не открывает панель правки", async ({ page }) => {
+  await login(page, "viewer", "viewer");
+  await openDictionary(page, "countries");
+  await expect(page.getByTestId("add-record")).toBeDisabled();
+  await expect(page.getByTestId("viewer-readonly")).toBeVisible();
+  await page.getByTestId("record-actions").first().click();
+  await expect(page.getByTestId("record-edit")).toBeDisabled();
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+});
+
+test("панель записи проходит axe в обеих темах и на узком экране", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await clickRowAction(page, "record-edit");
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await expectNoCriticalAxe(page);
+  await closeRecordPanel(page);
+  await page.getByTestId("theme-dark").click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await clickRowAction(page, "record-edit");
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await page.waitForTimeout(300);
+  await expectNoCriticalAxe(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await expect(page.getByTestId("record-save")).toBeVisible();
+  const box = await page.getByTestId("record-panel").boundingBox();
+  expect(box).not.toBeNull();
+  expect(box?.width ?? 0).toBeGreaterThan(300);
+});
+
+test("клавиатура удерживает фокус в панели и закрывает чистую форму", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await openCreatePanel(page);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  const inside = await page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="record-panel"]');
+    return Boolean(panel && panel.contains(document.activeElement));
+  });
+  expect(inside).toBeTruthy();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+});

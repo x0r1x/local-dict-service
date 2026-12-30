@@ -7,6 +7,7 @@ import {
   clickRowAction,
   createDictionary,
   login,
+  openCreatePanel,
   uniqueName,
   writeTemp,
   writeXlsx,
@@ -110,13 +111,16 @@ test("замена SCD2 закрывает пропавшие ключи, Excel 
   await login(page, "admin", "admin");
   const name = uniqueName("ui_scd2imp");
   await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("H-1");
   await page.getByTestId("field-name").fill("Оставить");
   await page.getByTestId("effective-at").fill("10.06.2024 08:00");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("H-1");
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("H-2");
   await page.getByTestId("field-name").fill("=1+1");
+  await page.getByTestId("effective-at").fill("10.06.2024 08:00");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("H-2");
   await expect(page.getByTestId("page-status")).toContainText("2 записей");
@@ -150,6 +154,7 @@ test("замена SCD2 закрывает пропавшие ключи, Excel 
 
   const formulaName = uniqueName("ui_xlsx");
   await createDictionary(page, { name: formulaName, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("X-1");
   await page.getByTestId("field-name").fill("=1+1");
   await page.getByTestId("record-insert").click();

@@ -7,6 +7,7 @@ import {
   createDictionary,
   login,
   openCatalog,
+  openCreatePanel,
   openDictionary,
   uniqueName,
   writeTemp,
@@ -37,6 +38,7 @@ async function seedTwo(page: import("@playwright/test").Page) {
     ["B-1", "Первая"],
     ["B-2", "Вторая"],
   ] as const) {
+    await openCreatePanel(page);
     await page.getByTestId("field-code").fill(code);
     await page.getByTestId("field-name").fill(title);
     await page.getByTestId("record-insert").click();

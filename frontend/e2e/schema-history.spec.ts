@@ -4,6 +4,7 @@ import {
   confirmAction,
   createDictionary,
   login,
+  openCreatePanel,
   uniqueName,
 } from "./helpers";
 
@@ -13,6 +14,7 @@ test("схема: переименование, удаление, описани
   await login(page, "admin", "admin");
   const name = uniqueName("ui_evol");
   await createDictionary(page, { name, historized: false, fields: "typed" });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("S-1");
   await page.getByTestId("field-name").fill("Строка");
   await page.getByTestId("field-qty").fill("3");
@@ -82,6 +84,7 @@ test("снимок не предок отклоняется, одинаковы�
   await login(page, "admin", "admin");
   const name = uniqueName("ui_anc");
   await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("A-1");
   await page.getByTestId("field-name").fill("Данные");
   await page.getByTestId("record-insert").click();

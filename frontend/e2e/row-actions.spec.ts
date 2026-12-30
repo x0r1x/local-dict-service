@@ -3,10 +3,12 @@ import { expect, test } from "./fixtures";
 import {
   chooseOption,
   clickRowAction,
+  closeRecordPanel,
   confirmRecordDelete,
   createDictionary,
   login,
   openCatalog,
+  openCreatePanel,
   openDictionary,
   uniqueName,
 } from "./helpers";
@@ -50,14 +52,17 @@ test("меню строки открывает правку и удаляет з
 
   const name = uniqueName("ui_row");
   await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("K-1");
   await page.getByTestId("field-name").fill("Ключ");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("K-1");
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
   await clickRowAction(page, "record-edit");
   await expect(page.getByTestId("record-edit")).toHaveCount(0);
+  await expect(page.getByTestId("record-panel")).toBeVisible();
   await expect(page.getByTestId("field-name")).toHaveValue("Ключ");
-  await page.getByTestId("record-cancel").click();
+  await closeRecordPanel(page);
 
   await page.getByTestId("delete-dictionary").click();
   await expect(page.getByTestId("delete-key")).toHaveCount(0);

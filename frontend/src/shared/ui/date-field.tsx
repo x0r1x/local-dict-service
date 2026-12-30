@@ -32,11 +32,15 @@ export function DateField({
   value,
   onChange,
   disabled,
+  invalid: invalidProp,
+  describedBy,
 }: {
   testId: string;
   value: string;
   onChange: (iso: string) => void;
   disabled?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
 }) {
   const [text, setText] = useState(toDisplay(value));
   const [invalid, setInvalid] = useState(false);
@@ -50,9 +54,12 @@ export function DateField({
   return (
     <div className="flex items-center gap-1">
       <Input
+        id={testId}
         data-testid={testId}
         disabled={disabled}
         placeholder="ДД.ММ.ГГГГ"
+        aria-invalid={invalid || invalidProp || undefined}
+        aria-describedby={describedBy}
         value={text}
         onChange={(event) => {
           const next = event.target.value;

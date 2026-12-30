@@ -4,6 +4,7 @@ import {
   confirmAction,
   createDictionary,
   login,
+  openCreatePanel,
   uniqueName,
 } from "./helpers";
 
@@ -11,6 +12,7 @@ test("снимки, сравнение и откат с подтверждени
   await login(page, "admin", "admin");
   const name = uniqueName("ui_snap");
   await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("S-1");
   await page.getByTestId("field-name").fill("Снимок");
   await page.getByTestId("record-insert").click();

@@ -2,9 +2,11 @@ import { expect, test } from "./fixtures";
 import {
   chooseOption,
   clickRowAction,
+  closeRecordPanel,
   confirmRecordDelete,
   createDictionary,
   login,
+  openCreatePanel,
   openDictionary,
   uniqueName,
   writeTemp,
@@ -83,8 +85,14 @@ test("создание записи проверяет обязательнос�
   await login(page, "admin", "admin");
   const name = uniqueName("ui_rec");
   await createDictionary(page, { name, historized: false, fields: "typed" });
+  await openCreatePanel(page);
   await page.getByTestId("record-insert").click();
-  await expect(page.getByTestId("records-error")).toContainText("обязательно");
+  await expect(page.getByTestId("record-error-summary")).toContainText(
+    "обязательно",
+  );
+  await expect(page.getByTestId("field-code-error")).toContainText(
+    "обязательно",
+  );
 
   await page.getByTestId("field-code").fill("A-1");
   await page.getByTestId("field-name").fill('Альфа "кавычка" %_');
@@ -92,7 +100,7 @@ test("создание записи проверяет обязательнос�
   await page.getByTestId("field-active").fill("maybe");
   await page.getByTestId("field-released").fill("not-a-date");
   await page.getByTestId("record-insert").click();
-  await expect(page.getByTestId("records-error")).toContainText(
+  await expect(page.getByTestId("record-error-summary")).toContainText(
     "некорректное значение",
   );
 
@@ -101,21 +109,26 @@ test("создание записи проверяет обязательнос�
   await page.getByTestId("field-released").fill("2024-06-10");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("Альфа");
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
 
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("A-1");
   await page.getByTestId("field-name").fill("Другое");
   await page.getByTestId("field-qty").fill("1");
   await page.getByTestId("field-active").fill("true");
   await page.getByTestId("field-released").fill("2024-06-11");
   await page.getByTestId("record-insert").click();
-  await expect(page.getByTestId("records-error")).toContainText(
+  await expect(page.getByTestId("record-error-summary")).toContainText(
     /ключ|уникальн/i,
   );
+  await closeRecordPanel(page);
 
   await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Черновик");
   await page.getByTestId("record-cancel").click();
-  await expect(page.getByTestId("field-name")).toHaveValue("");
+  await expect(page.getByTestId("confirm-accept")).toBeVisible();
+  await page.getByTestId("confirm-accept").click();
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
   await expect(page.getByTestId("records-table")).toContainText("Альфа");
 });
 
@@ -125,6 +138,7 @@ test("повторное сохранение не создаёт дубль, у
   await login(page, "admin", "admin");
   const name = uniqueName("ui_dup");
   await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("Z-1");
   await page.getByTestId("field-name").fill("Один");
   await page.getByTestId("record-insert").dblclick();
@@ -149,14 +163,16 @@ test("устаревший ETag показывает ошибку 412", async ({
   await expect(second.getByTestId("app-shell")).toBeVisible();
   await openDictionary(second, name);
   await expect(second.getByTestId("page-status")).toContainText("0 записей");
+  await openCreatePanel(first);
   await first.getByTestId("field-code").fill("E-1");
   await first.getByTestId("field-name").fill("Первый");
   await first.getByTestId("record-insert").click();
   await expect(first.getByTestId("records-table")).toContainText("E-1");
+  await openCreatePanel(second);
   await second.getByTestId("field-code").fill("E-2");
   await second.getByTestId("field-name").fill("Второй");
   await second.getByTestId("record-insert").click();
-  await expect(second.getByTestId("records-error")).toContainText(
+  await expect(second.getByTestId("record-error-summary")).toContainText(
     "Данные устарели: справочник уже изменён. Обновите страницу и повторите действие.",
   );
   await second.getByTestId("record-insert").click();

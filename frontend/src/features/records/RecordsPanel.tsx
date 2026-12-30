@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { api } from "../../shared/api/client";
 import type { Dictionary, Me } from "../../shared/api/types";
 import {
@@ -15,6 +16,8 @@ import { DateField } from "../../shared/ui/date-field";
 import { DateTimeField } from "../../shared/ui/date-time-field";
 import { FieldSelect } from "../../shared/ui/field-select";
 import { Input } from "../../shared/ui/input";
+import { RecordPanel } from "./RecordPanel";
+import { mapSaveError, requiredFieldMessage } from "./recordErrors";
 import {
   Popover,
   PopoverContent,
@@ -39,10 +42,14 @@ export function RecordsPanel({
   dictionary,
   me,
   snapshotId,
+  createRequest = 0,
+  onCreateHandled,
 }: {
   dictionary: Dictionary;
   me: Me;
   snapshotId?: string | null;
+  createRequest?: number;
+  onCreateHandled?: () => void;
 }) {
   const [search, setSearch] = useState("");
   const [filterField, setFilterField] = useState(
@@ -75,6 +82,14 @@ export function RecordsPanel({
   const [editingKey, setEditingKey] = useState<Record<string, string> | null>(
     null,
   );
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelMode, setPanelMode] = useState<"create" | "edit">("create");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [summaryErrors, setSummaryErrors] = useState<string[]>([]);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [deleteEffectiveAt, setDeleteEffectiveAt] = useState("");
+  const [bulkEffectiveAt, setBulkEffectiveAt] = useState("");
+  const initialDraft = useRef("");
   const [density, setDensity] = useState<"comfortable" | "compact">(() =>
     localStorage.getItem("dict-density") === "compact"
       ? "compact"
@@ -101,14 +116,84 @@ export function RecordsPanel({
 
   const timeZone = getBusinessTimezone();
 
-  function effectiveUtc() {
-    if (!effectiveAt) return "";
-    const utc = businessMomentToUtc(effectiveAt, timeZone);
+  function parseEffective(value: string, onInvalid: (message: string) => void) {
+    if (!value) return "";
+    const utc = businessMomentToUtc(value, timeZone);
     if (!utc) {
-      setError("Некорректная дата действия");
+      onInvalid("Некорректная дата действия");
       return null;
     }
     return utc;
+  }
+
+  function draftSignature(values: Record<string, string>, moment: string) {
+    return JSON.stringify({ values, moment });
+  }
+
+  function panelDirty() {
+    return draftSignature(draft, effectiveAt) !== initialDraft.current;
+  }
+
+  function showPanelErrors(message: string) {
+    const mapped = mapSaveError(message, businessFields);
+    setFieldErrors(mapped.fields);
+    setSummaryErrors(mapped.summary);
+  }
+
+  function closePanel() {
+    setPanelOpen(false);
+    setDraft({});
+    setEditingKey(null);
+    setEffectiveAt("");
+    setFieldErrors({});
+    setSummaryErrors([]);
+    setConfirmDiscard(false);
+  }
+
+  function requestClosePanel() {
+    if (panelDirty()) {
+      setConfirmDiscard(true);
+      return;
+    }
+    closePanel();
+  }
+
+  function openCreatePanel() {
+    if (!writable) return;
+    setPanelMode("create");
+    setDraft({});
+    setEditingKey(null);
+    setEffectiveAt("");
+    setFieldErrors({});
+    setSummaryErrors([]);
+    initialDraft.current = draftSignature({}, "");
+    setPanelOpen(true);
+  }
+
+  function openEditPanel(row: Record<string, unknown>) {
+    if (!writable) return;
+    const next = Object.fromEntries(
+      businessFields.map((field) => [
+        field.name,
+        field.type === "date"
+          ? String(row[field.name] ?? "").slice(0, 10)
+          : String(row[field.name] ?? ""),
+      ]),
+    );
+    setPanelMode("edit");
+    setDraft(next);
+    setEditingKey(
+      Object.fromEntries(
+        businessFields
+          .filter((field) => field.primary_key)
+          .map((field) => [field.name, next[field.name]]),
+      ),
+    );
+    setEffectiveAt("");
+    setFieldErrors({});
+    setSummaryErrors([]);
+    initialDraft.current = draftSignature(next, "");
+    setPanelOpen(true);
   }
 
   function displayValue(field: { name: string; type: string }, value: unknown) {
@@ -223,6 +308,12 @@ export function RecordsPanel({
       JSON.stringify(hiddenColumns),
     );
   }, [dictionary.name, hiddenColumns]);
+
+  useEffect(() => {
+    if (!createRequest) return;
+    openCreatePanel();
+    onCreateHandled?.();
+  }, [createRequest]);
 
   function sortByColumn(name: string) {
     if (sortBy === name)
@@ -497,7 +588,10 @@ export function RecordsPanel({
             data-testid="bulk-delete"
             variant="destructive"
             disabled={!writable}
-            onClick={() => setPendingBulkDelete(true)}
+            onClick={() => {
+              setBulkEffectiveAt("");
+              setPendingBulkDelete(true);
+            }}
           >
             Удалить выбранные
           </Button>
@@ -625,20 +719,7 @@ export function RecordsPanel({
                         disabled={!writable}
                         onClick={() => {
                           setOpenActions(null);
-                          const next = Object.fromEntries(
-                            businessFields.map((field) => [
-                              field.name,
-                              String(row[field.name] ?? ""),
-                            ]),
-                          );
-                          setDraft(next);
-                          setEditingKey(
-                            Object.fromEntries(
-                              businessFields
-                                .filter((field) => field.primary_key)
-                                .map((field) => [field.name, next[field.name]]),
-                            ),
-                          );
+                          openEditPanel(row);
                         }}
                       >
                         Изменить
@@ -674,6 +755,7 @@ export function RecordsPanel({
                         onClick={() => {
                           setOpenActions(null);
                           setDeleteKey("");
+                          setDeleteEffectiveAt("");
                           setPendingDelete(row);
                         }}
                       >
@@ -711,129 +793,83 @@ export function RecordsPanel({
           Вперёд
         </Button>
       </div>
-      {(writable || !canWrite) && (
-        <div
-          className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
-          data-testid="record-form"
-        >
-          <strong>Запись</strong>
-          <div className="grid gap-3 md:grid-cols-2">
-            {businessFields.map((field) => (
-              <label
-                key={field.name}
-                className="flex flex-col gap-1 text-sm text-muted-foreground"
-              >
-                {field.name}
-                {field.type === "date" ? (
-                  <DateField
-                    testId={`field-${field.name}`}
-                    disabled={!writable}
-                    value={draft[field.name] || ""}
-                    onChange={(value) =>
-                      setDraft({ ...draft, [field.name]: value })
-                    }
-                  />
-                ) : (
-                  <Input
-                    data-testid={`field-${field.name}`}
-                    maxLength={field.type === "string" ? 1000 : undefined}
-                    disabled={!writable}
-                    value={draft[field.name] || ""}
-                    onChange={(e) =>
-                      setDraft({ ...draft, [field.name]: e.target.value })
-                    }
-                  />
-                )}
-              </label>
-            ))}
-          </div>
-          {dictionary.historized && (
-            <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-              Дата действия ({timeZone})
-              <DateTimeField
-                testId="effective-at"
-                timeZone={timeZone}
-                disabled={!writable}
-                value={effectiveAt}
-                onChange={setEffectiveAt}
-              />
-            </label>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              data-testid="record-insert"
-              disabled={!writable || saving}
-              onClick={() => {
-                if (savingRef.current) return;
-                const effective = effectiveUtc();
-                if (effective === null) return;
-                savingRef.current = true;
-                setSaving(true);
-                api
-                  .insertRecord(dictionary.name, draft, "добавление", effective)
-                  .then(() => {
-                    setDraft({});
-                    setEditingKey(null);
-                    return loadRef.current();
-                  })
-                  .catch((err: Error) => setError(err.message))
-                  .finally(() => {
-                    savingRef.current = false;
-                    setSaving(false);
-                  });
-              }}
-            >
-              Добавить
-            </Button>
-            <Button
-              variant="secondary"
-              data-testid="record-save"
-              disabled={!writable || saving}
-              onClick={() => {
-                if (savingRef.current) return;
-                const effective = effectiveUtc();
-                if (effective === null) return;
-                if (
-                  editingKey &&
-                  businessFields.some(
-                    (field) =>
-                      field.primary_key &&
-                      (draft[field.name] || "") !== editingKey[field.name],
-                  )
-                ) {
-                  setError("Первичный ключ нельзя изменить");
-                  return;
-                }
-                savingRef.current = true;
-                setSaving(true);
-                api
-                  .updateRecord(dictionary.name, draft, "изменение", effective)
-                  .then(() => loadRef.current())
-                  .catch((err: Error) => setError(err.message))
-                  .finally(() => {
-                    savingRef.current = false;
-                    setSaving(false);
-                  });
-              }}
-            >
-              Сохранить изменения
-            </Button>
-            <Button
-              variant="secondary"
-              data-testid="record-cancel"
-              disabled={!writable}
-              onClick={() => {
-                setDraft({});
-                setEditingKey(null);
-                setEffectiveAt("");
-                setError("");
-              }}
-            >
-              Отменить
-            </Button>
-          </div>
-        </div>
-      )}
+      <RecordPanel
+        open={panelOpen}
+        mode={panelMode}
+        dictionary={dictionary}
+        fields={businessFields}
+        draft={draft}
+        effectiveAt={effectiveAt}
+        timeZone={timeZone}
+        writable={writable}
+        saving={saving}
+        fieldErrors={fieldErrors}
+        summaryErrors={summaryErrors}
+        onDraft={(name, value) =>
+          setDraft((current) => ({ ...current, [name]: value }))
+        }
+        onEffectiveAt={setEffectiveAt}
+        onCloseRequest={requestClosePanel}
+        onSave={() => {
+          if (savingRef.current || !writable) return;
+          const nextErrors: Record<string, string> = {};
+          for (const field of businessFields) {
+            if (
+              (field.required || field.primary_key) &&
+              !(draft[field.name] || "").trim()
+            ) {
+              nextErrors[field.name] = requiredFieldMessage(field);
+            }
+          }
+          const effective = parseEffective(effectiveAt, (message) => {
+            nextErrors["effective-at"] = message;
+          });
+          if (Object.keys(nextErrors).length > 0 || effective === null) {
+            setFieldErrors(nextErrors);
+            setSummaryErrors([...new Set(Object.values(nextErrors))]);
+            return;
+          }
+          savingRef.current = true;
+          setSaving(true);
+          setFieldErrors({});
+          setSummaryErrors([]);
+          const payload = editingKey ? { ...draft, ...editingKey } : draft;
+          const request =
+            panelMode === "create"
+              ? api.insertRecord(
+                  dictionary.name,
+                  payload,
+                  "добавление",
+                  effective,
+                )
+              : api.updateRecord(
+                  dictionary.name,
+                  payload,
+                  "изменение",
+                  effective,
+                );
+          request
+            .then(() => {
+              closePanel();
+              toast.success("Запись сохранена");
+              return loadRef.current();
+            })
+            .catch((err: Error) => showPanelErrors(err.message))
+            .finally(() => {
+              savingRef.current = false;
+              setSaving(false);
+            });
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="Закрыть без сохранения?"
+        description="Несохранённые изменения будут потеряны."
+        cancelLabel="Остаться"
+        confirmLabel="Закрыть"
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={closePanel}
+      />
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Удалить запись?"
@@ -848,7 +884,7 @@ export function RecordsPanel({
           if (!row || deleteKey !== pendingDeleteKey) return;
           setPendingDelete(null);
           setDeleteKey("");
-          const effective = effectiveUtc();
+          const effective = parseEffective(deleteEffectiveAt, setError);
           if (effective === null) return;
           api
             .deleteRecord(dictionary.name, row, "удаление", effective)
@@ -865,6 +901,17 @@ export function RecordsPanel({
             onChange={(event) => setDeleteKey(event.target.value)}
           />
         </label>
+        {dictionary.historized && (
+          <label className="flex flex-col gap-1 text-sm">
+            Дата действия ({timeZone})
+            <DateTimeField
+              testId="delete-effective-at"
+              timeZone={timeZone}
+              value={deleteEffectiveAt}
+              onChange={setDeleteEffectiveAt}
+            />
+          </label>
+        )}
         {deleteKey && deleteKey !== pendingDeleteKey ? (
           <p
             data-testid="delete-key-error"
@@ -882,7 +929,8 @@ export function RecordsPanel({
         onConfirm={() => {
           const chosen = selectedRows;
           setPendingBulkDelete(false);
-          const effective = effectiveUtc();
+
+          const effective = parseEffective(bulkEffectiveAt, setError);
           if (effective === null) return;
           void (async () => {
             try {
@@ -910,7 +958,19 @@ export function RecordsPanel({
             }
           })();
         }}
-      />
+      >
+        {dictionary.historized && (
+          <label className="flex flex-col gap-1 text-sm">
+            Дата действия ({timeZone})
+            <DateTimeField
+              testId="bulk-effective-at"
+              timeZone={timeZone}
+              value={bulkEffectiveAt}
+              onChange={setBulkEffectiveAt}
+            />
+          </label>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

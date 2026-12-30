@@ -1,0 +1,275 @@
+import { useEffect, useRef } from "react";
+import type { Dictionary, FieldSchema } from "../../shared/api/types";
+import { Button } from "../../shared/ui/button";
+import { DateField } from "../../shared/ui/date-field";
+import { DateTimeField } from "../../shared/ui/date-time-field";
+import { Input } from "../../shared/ui/input";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "../../shared/ui/sheet";
+import { fieldCaption } from "./recordErrors";
+
+export function RecordPanel({
+  open,
+  mode,
+  dictionary,
+  fields,
+  draft,
+  effectiveAt,
+  timeZone,
+  writable,
+  saving,
+  fieldErrors,
+  summaryErrors,
+  onDraft,
+  onEffectiveAt,
+  onSave,
+  onCloseRequest,
+}: {
+  open: boolean;
+  mode: "create" | "edit";
+  dictionary: Dictionary;
+  fields: FieldSchema[];
+  draft: Record<string, string>;
+  effectiveAt: string;
+  timeZone: string;
+  writable: boolean;
+  saving: boolean;
+  fieldErrors: Record<string, string>;
+  summaryErrors: string[];
+  onDraft: (name: string, value: string) => void;
+  onEffectiveAt: (value: string) => void;
+  onSave: () => void;
+  onCloseRequest: () => void;
+}) {
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const lockKey = mode === "edit";
+
+  useEffect(() => {
+    if (!open || summaryErrors.length === 0) return;
+    summaryRef.current?.focus();
+  }, [open, summaryErrors]);
+
+  useEffect(() => {
+    if (!open || summaryErrors.length > 0) return;
+    const first = fields.find((field) => !(lockKey && field.primary_key));
+    if (!first) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(`field-${first.name}`)?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open, mode, fields, lockKey, summaryErrors.length]);
+
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onCloseRequest();
+      }}
+    >
+      <SheetContent
+        className="flex w-full flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full sm:max-w-xl"
+        data-testid="record-panel"
+        showCloseButton={false}
+      >
+        <SheetHeader className="flex-row items-center justify-between border-b border-border">
+          <div>
+            <SheetTitle>
+              {mode === "create" ? "Новая запись" : "Запись"}
+            </SheetTitle>
+            <SheetDescription>
+              {mode === "edit"
+                ? "Изменение сохраняется в текущем состоянии справочника."
+                : "Таблица остаётся на месте, пока открыта панель."}
+            </SheetDescription>
+          </div>
+          <Button
+            variant="ghost"
+            data-testid="record-panel-close"
+            onClick={onCloseRequest}
+          >
+            Закрыть
+          </Button>
+        </SheetHeader>
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          data-testid="record-form"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSave();
+          }}
+        >
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+            {summaryErrors.length > 0 && (
+              <div
+                ref={summaryRef}
+                tabIndex={-1}
+                role="alert"
+                data-testid="record-error-summary"
+                className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm outline-none"
+              >
+                <p className="font-medium">Не удалось сохранить запись</p>
+                <ul className="mt-2 list-disc pl-5">
+                  {summaryErrors.map((message) => {
+                    const field = Object.entries(fieldErrors).find(
+                      ([, text]) => text === message,
+                    )?.[0];
+                    return (
+                      <li key={message}>
+                        {field ? (
+                          <a
+                            href={`#field-${field}`}
+                            className="underline underline-offset-2"
+                            onClick={(event) => {
+                              event.preventDefault();
+                              document
+                                .getElementById(`field-${field}`)
+                                ?.focus();
+                            }}
+                          >
+                            {message}
+                          </a>
+                        ) : (
+                          message
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            {!writable && (
+              <p
+                data-testid="record-panel-readonly"
+                className="text-sm text-muted-foreground"
+              >
+                Изменение записей недоступно для этой роли.
+              </p>
+            )}
+            {fields.map((field) => {
+              const locked = lockKey && field.primary_key;
+              const error = fieldErrors[field.name];
+              const describedBy = [
+                locked ? `field-${field.name}-hint` : "",
+                error ? `field-${field.name}-error` : "",
+              ]
+                .filter(Boolean)
+                .join(" ");
+              return (
+                <div key={field.name} className="flex flex-col gap-1">
+                  <label
+                    htmlFor={`field-${field.name}`}
+                    className="text-sm font-medium"
+                  >
+                    {fieldCaption(field)}
+                    {field.required || field.primary_key ? " *" : ""}
+                  </label>
+                  {field.type === "date" ? (
+                    <DateField
+                      testId={`field-${field.name}`}
+                      disabled={!writable || locked}
+                      invalid={Boolean(error)}
+                      describedBy={describedBy || undefined}
+                      value={draft[field.name] || ""}
+                      onChange={(value) => onDraft(field.name, value)}
+                    />
+                  ) : (
+                    <Input
+                      id={`field-${field.name}`}
+                      data-testid={`field-${field.name}`}
+                      maxLength={field.type === "string" ? 1000 : undefined}
+                      disabled={!writable || locked}
+                      aria-invalid={Boolean(error) || undefined}
+                      aria-describedby={describedBy || undefined}
+                      value={draft[field.name] || ""}
+                      onChange={(event) =>
+                        onDraft(field.name, event.target.value)
+                      }
+                    />
+                  )}
+                  {locked && (
+                    <p
+                      id={`field-${field.name}-hint`}
+                      data-testid={`field-${field.name}-locked`}
+                      className="text-xs text-muted-foreground"
+                    >
+                      Первичный ключ после создания не меняется.
+                    </p>
+                  )}
+                  {error && (
+                    <p
+                      id={`field-${field.name}-error`}
+                      data-testid={`field-${field.name}-error`}
+                      className="text-sm text-destructive"
+                    >
+                      {error}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+            {dictionary.historized && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="effective-at" className="text-sm font-medium">
+                  Дата действия ({timeZone})
+                </label>
+                <DateTimeField
+                  testId="effective-at"
+                  timeZone={timeZone}
+                  disabled={!writable}
+                  invalid={Boolean(fieldErrors["effective-at"])}
+                  describedBy={
+                    fieldErrors["effective-at"]
+                      ? "effective-at-error"
+                      : "effective-at-hint"
+                  }
+                  value={effectiveAt}
+                  onChange={onEffectiveAt}
+                />
+                <p
+                  id="effective-at-hint"
+                  className="text-xs text-muted-foreground"
+                >
+                  Формат ДД.ММ.ГГГГ ЧЧ:ММ, часовой пояс {timeZone}. Календарь
+                  помогает выбрать день, время можно ввести вручную.
+                </p>
+                {fieldErrors["effective-at"] && (
+                  <p
+                    id="effective-at-error"
+                    data-testid="effective-at-error"
+                    className="text-sm text-destructive"
+                  >
+                    {fieldErrors["effective-at"]}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+          <SheetFooter className="flex-row justify-end border-t border-border">
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="record-cancel"
+              onClick={onCloseRequest}
+            >
+              Отмена
+            </Button>
+            <Button
+              type="submit"
+              data-testid={mode === "create" ? "record-insert" : "record-save"}
+              disabled={!writable || saving}
+            >
+              {saving ? "Сохранение…" : "Сохранить"}
+            </Button>
+          </SheetFooter>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}

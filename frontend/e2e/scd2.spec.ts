@@ -5,6 +5,7 @@ import {
   confirmRecordDelete,
   createDictionary,
   login,
+  openCreatePanel,
   openDictionary,
   uniqueName,
 } from "./helpers";
@@ -33,6 +34,7 @@ test("внутридневные правки, одинаковая метка �
   await login(page, "admin", "admin");
   const name = uniqueName("ui_hist");
   await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("H-1");
   await page.getByTestId("field-name").fill("Первая");
   await page.getByTestId("effective-at").fill("10.06.2024 08:00");
@@ -49,7 +51,7 @@ test("внутридневные правки, одинаковая метка �
   await page.getByTestId("field-name").fill("Третья");
   await page.getByTestId("effective-at").fill("10.06.2024 12:00");
   await page.getByTestId("record-save").click();
-  await expect(page.getByTestId("records-error")).toContainText(
+  await expect(page.getByTestId("record-error-summary")).toContainText(
     "той же меткой",
   );
 
@@ -57,8 +59,9 @@ test("внутридневные правки, одинаковая метка �
   await expect(page.getByTestId("records-table")).toContainText("Вторая");
 
   await page.getByTestId("record-cancel").click();
-  await page.getByTestId("effective-at").fill("10.06.2024 18:00");
+  await page.getByTestId("confirm-accept").click();
   await clickRowAction(page, "record-delete");
+  await page.getByTestId("delete-effective-at").fill("10.06.2024 18:00");
   await confirmRecordDelete(page, "H-1", true);
   await expect(page.getByTestId("page-status")).toContainText("0 записей");
   await chooseOption(page, "as-of-mode", "datetime");
@@ -96,6 +99,7 @@ test("будущая версия скрыта в текущем срезе и �
   await login(page, "admin", "admin");
   const name = uniqueName("ui_future_seed");
   await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("F-1");
   await page.getByTestId("field-name").fill("Прошлое");
   await page.getByTestId("effective-at").fill("10.06.2024 11:00");

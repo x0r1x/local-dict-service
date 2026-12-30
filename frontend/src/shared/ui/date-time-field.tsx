@@ -39,6 +39,7 @@ export function DateTimeField({
   const selected = parts.date
     ? parse(parts.date, "dd.MM.yyyy", new Date())
     : undefined;
+  const selectedOk = selected && !Number.isNaN(selected.getTime());
 
   useEffect(() => {
     if (disabled) setOpen(false);
@@ -71,13 +72,11 @@ export function DateTimeField({
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="start">
           <Calendar
+            key={parts.date || "empty"}
             mode="single"
             locale={ru}
-            selected={
-              selected && !Number.isNaN(selected.getTime())
-                ? selected
-                : undefined
-            }
+            defaultMonth={selectedOk ? selected : undefined}
+            selected={selectedOk ? selected : undefined}
             onSelect={(date) => {
               if (!date) return;
               onChange(`${format(date, "dd.MM.yyyy")} ${parts.time}`);

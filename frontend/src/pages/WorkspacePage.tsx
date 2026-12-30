@@ -20,7 +20,7 @@ export function WorkspacePage({
   onLogout,
 }: {
   me: Me;
-  onLogout: () => void;
+  onLogout: () => void | Promise<void>;
 }) {
   const [items, setItems] = useState<Dictionary[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -109,7 +109,11 @@ export function WorkspacePage({
         environment={config?.environment || "stand"}
         crumb={crumb}
         onTheme={chooseTheme}
-        onLogout={onLogout}
+        onLogout={() => {
+          Promise.resolve(onLogout()).catch((err: Error) =>
+            setError(err.message),
+          );
+        }}
         onHome={() => {
           setCreating(false);
         }}

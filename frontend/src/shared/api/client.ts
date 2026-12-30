@@ -233,12 +233,14 @@ export const api = {
   },
   exportRecords: async (name: string, fmt: "csv" | "xlsx") => {
     const token = await getToken();
-    const response = await fetch(
-      `/api/v1/dictionaries/${name}/export?fmt=${fmt}`,
-      {
+    let response: Response;
+    try {
+      response = await fetch(`/api/v1/dictionaries/${name}/export?fmt=${fmt}`, {
         headers: { Authorization: `Bearer ${token}` },
-      },
-    );
+      });
+    } catch {
+      throw new Error("Сервис недоступен. Повторите попытку позже.");
+    }
     if (!response.ok)
       throw await readError(response, "Не удалось выгрузить файл");
     const blob = await response.blob();

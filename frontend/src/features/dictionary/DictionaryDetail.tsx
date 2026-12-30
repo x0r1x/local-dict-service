@@ -106,6 +106,18 @@ export function DictionaryDetail({
             </TabsContent>
             <TabsContent value="schema">
               <div className="flex flex-col gap-3">
+                {dictionary.historized && (
+                  <p className="text-sm text-muted-foreground">
+                    Колонки интервала:{" "}
+                    <span data-testid="schema-interval-from">
+                      {dictionary.valid_from_column}
+                    </span>
+                    {" / "}
+                    <span data-testid="schema-interval-to">
+                      {dictionary.valid_to_column}
+                    </span>
+                  </p>
+                )}
                 <SchemaEditor
                   fields={fields.filter((field) => !field.system)}
                   onChange={setFields}

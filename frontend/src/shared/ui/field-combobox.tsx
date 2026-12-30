@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   Command,
   CommandGroup,
@@ -56,6 +62,7 @@ export function FieldCombobox({
   const [typed, setTyped] = useState(false);
   const [active, setActive] = useState(value);
   const [committed, setCommitted] = useState(value);
+  const reopenRef = useRef(false);
 
   const filtered = useMemo(
     () => items.filter((item) => schemaFilter(item, typed ? query : "") === 1),
@@ -176,6 +183,11 @@ export function FieldCombobox({
           return;
         }
         if (!next) {
+          if (reopenRef.current) {
+            reopenRef.current = false;
+            setOpen(true);
+            return;
+          }
           restore();
           return;
         }
@@ -203,6 +215,7 @@ export function FieldCombobox({
             value={display}
             onClick={() => {
               if (!disabled) {
+                reopenRef.current = true;
                 setOpen(true);
                 setActive(committed || value);
               }

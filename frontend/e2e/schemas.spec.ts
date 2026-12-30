@@ -188,22 +188,26 @@ test("клавиатура combobox схемы", async ({ page }) => {
   await schema.press("End");
   await expect(schema).toHaveAttribute("aria-expanded", "false");
   await schema.click();
+  await expect(schema).toHaveAttribute("aria-expanded", "true");
   await expect(schema).toHaveAttribute("aria-activedescendant", /.+/);
   await schema.press("Home");
   await schema.press("Enter");
   await expect(schema).toHaveValue("default");
 
   await schema.click();
+  await expect(schema).toHaveAttribute("aria-expanded", "true");
   await schema.press("End");
   await schema.press("Enter");
   await expect(schema).toHaveValue("ops");
 
   await schema.click();
+  await expect(schema).toHaveAttribute("aria-expanded", "true");
   await schema.press("ArrowUp");
   await schema.press("Enter");
   await expect(schema).toHaveValue("dicts");
 
   await schema.click();
+  await expect(schema).toHaveAttribute("aria-expanded", "true");
   await schema.fill("d");
   await schema.press("Escape");
   await expect(schema).toHaveAttribute("aria-expanded", "false");
@@ -340,6 +344,8 @@ test("axe формы схемы в обеих темах на 1440 и 390", asyn
       await page.setViewportSize(size);
       await page.getByTestId(theme).click();
       await openCreate(page);
+      await expect(page.getByTestId("create-submit")).toBeEnabled();
+      await expect(page.getByTestId("create-submit")).toHaveCSS("opacity", "1");
       await expectNoCriticalAxe(page);
       await page.getByTestId("dict-schema").click();
       await page.getByTestId("dict-schema").fill("di");

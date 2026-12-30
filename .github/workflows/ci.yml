@@ -19,7 +19,7 @@ jobs:
       - run: uv sync --frozen --group dev --group test
       - run: uv run ruff check src tests
       - run: uv run mypy
-      - run: uv run pytest tests/unit -q
+      - run: TZ=Europe/Moscow uv run pytest tests/unit -q
 
   integration:
     runs-on: ubuntu-latest
@@ -91,17 +91,24 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - working-directory: frontend
         run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
       - working-directory: frontend
         run: npx playwright install --with-deps chromium
       - working-directory: frontend
-        run: npm run test:e2e
+        run: TZ=Europe/Moscow npm run test:e2e
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-ui-report
-          path: |
-            frontend/playwright-report
-            frontend/test-results
+          path: frontend/playwright-report
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-ui-traces
+          path: frontend/test-results
       - if: failure()
         run: docker compose -f deploy/docker-compose.yml logs --no-color
 

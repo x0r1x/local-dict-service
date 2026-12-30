@@ -17,5 +17,6 @@ export default defineConfig({
     screenshot: "only-on-failure",
     video: "off",
     locale: "ru-RU",
+    timezoneId: "Europe/Moscow",
   },
 });

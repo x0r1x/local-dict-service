@@ -71,6 +71,7 @@ export interface PublicConfig {
   keycloak_url: string;
   realm: string;
   client_id: string;
+  business_timezone: string;
 }
 
 export interface ImportPreview {

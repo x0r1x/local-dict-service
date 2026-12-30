@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import {
   chooseOption,
   confirmAction,
@@ -56,6 +56,12 @@ test("пагинация на первой и последней страниц�
   await expect(page.getByTestId("page-prev")).toBeDisabled();
   await page.getByTestId("page-next").click();
   await expect(page.getByTestId("page-status")).toContainText("Стр. 2 · 12");
+  await expect(page.getByTestId("records-table")).toContainText("c8");
+  await expect(page.getByTestId("records-table")).toContainText("c9");
+  await expect(page.getByTestId("records-table")).not.toContainText("c1");
+  await expect(
+    page.getByTestId("records-table").locator("tbody tr"),
+  ).toHaveCount(2);
   await expect(page.getByTestId("page-next")).toBeDisabled();
   await page.getByTestId("page-prev").click();
   await expect(page.getByTestId("page-prev")).toBeDisabled();
@@ -141,8 +147,11 @@ test("устаревший ETag показывает ошибку 412", async ({
   await second.getByTestId("field-name").fill("Второй");
   await second.getByTestId("record-insert").click();
   await expect(second.getByTestId("records-error")).toContainText(
-    /устарели|ETag|Precondition/i,
+    "Данные устарели: справочник уже изменён. Обновите страницу и повторите действие.",
   );
+  await second.getByTestId("record-insert").click();
+  await expect(second.getByTestId("records-table")).toContainText("E-2");
+  await expect(second.getByTestId("records-table")).toContainText("E-1");
   await first.close();
   await second.close();
 });

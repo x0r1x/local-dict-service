@@ -1973,13 +1973,18 @@
           "client_id": {
             "type": "string",
             "title": "Client Id"
+          },
+          "business_timezone": {
+            "type": "string",
+            "title": "Business Timezone"
           }
         },
         "type": "object",
         "required": [
           "keycloak_url",
           "realm",
-          "client_id"
+          "client_id",
+          "business_timezone"
         ],
         "title": "PublicConfigOut"
       },

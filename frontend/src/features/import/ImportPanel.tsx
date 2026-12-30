@@ -5,7 +5,10 @@ import type {
   ImportPreview,
   ImportValidation,
 } from "../../shared/api/types";
+import { businessMomentToUtc } from "../../shared/lib/datetime";
+import { getBusinessTimezone } from "../../shared/auth/session";
 import { Button } from "../../shared/ui/button";
+import { DateTimeField } from "../../shared/ui/date-time-field";
 import { FieldSelect } from "../../shared/ui/field-select";
 import { Input } from "../../shared/ui/input";
 import {
@@ -104,12 +107,12 @@ export function ImportPanel({
           <div className="flex flex-wrap items-end gap-2">
             {dictionary.historized && (
               <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Дата действия
-                <Input
-                  data-testid="import-effective-at"
-                  type="datetime-local"
+                Дата действия ({getBusinessTimezone()})
+                <DateTimeField
+                  testId="import-effective-at"
+                  timeZone={getBusinessTimezone()}
                   value={effectiveAt}
-                  onChange={(e) => setEffectiveAt(e.target.value)}
+                  onChange={setEffectiveAt}
                 />
               </label>
             )}
@@ -148,6 +151,13 @@ export function ImportPanel({
               data-testid="import-commit"
               onClick={async () => {
                 if (!file) return;
+                const effective = effectiveAt
+                  ? businessMomentToUtc(effectiveAt, getBusinessTimezone())
+                  : "";
+                if (effectiveAt && !effective) {
+                  setError("Некорректная дата действия");
+                  return;
+                }
                 try {
                   await api.commitImport(
                     dictionary.name,
@@ -155,7 +165,7 @@ export function ImportPanel({
                     mapping,
                     mode,
                     "импорт",
-                    effectiveAt,
+                    effective || "",
                   );
                   await onDone();
                 } catch (err) {

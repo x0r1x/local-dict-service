@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../shared/api/client";
 import type { Dictionary, Me } from "../../shared/api/types";
+import {
+  businessMomentToUtc,
+  formatBusinessDate,
+  formatBusinessMoment,
+} from "../../shared/lib/datetime";
 import { can } from "../../shared/lib/permissions";
+import { getBusinessTimezone } from "../../shared/auth/session";
 import { Button } from "../../shared/ui/button";
 import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
 import { DateField } from "../../shared/ui/date-field";
+import { DateTimeField } from "../../shared/ui/date-time-field";
 import { FieldSelect } from "../../shared/ui/field-select";
 import { Input } from "../../shared/ui/input";
 import {
@@ -66,10 +73,28 @@ export function RecordsPanel({
   const writable = canWrite && !snapshotId;
   const businessFields = dictionary.fields.filter((field) => !field.system);
 
-  function invalidEffectiveAt() {
-    if (!effectiveAt || !Number.isNaN(Date.parse(effectiveAt))) return false;
-    setError("Некорректная дата действия");
-    return true;
+  const timeZone = getBusinessTimezone();
+
+  function effectiveUtc() {
+    if (!effectiveAt) return "";
+    const utc = businessMomentToUtc(effectiveAt, timeZone);
+    if (!utc) {
+      setError("Некорректная дата действия");
+      return null;
+    }
+    return utc;
+  }
+
+  function displayValue(field: { name: string; type: string }, value: unknown) {
+    if (field.type === "date") return formatBusinessDate(value);
+    if (
+      field.type === "timestamp" ||
+      field.name === dictionary.valid_from_column ||
+      field.name === dictionary.valid_to_column
+    ) {
+      return formatBusinessMoment(value, timeZone);
+    }
+    return String(value ?? "");
   }
   const visibleFields = dictionary.historized
     ? dictionary.fields.filter(
@@ -99,7 +124,11 @@ export function RecordsPanel({
     }
     if (snapshotId) params.set("snapshot_id", String(snapshotId));
     if (asOfMode === "date" && asOfDate) params.set("as_of_date", asOfDate);
-    if (asOfMode === "datetime" && asOfDttm) params.set("as_of_dttm", asOfDttm);
+    if (asOfMode === "datetime" && asOfDttm) {
+      const utc = businessMomentToUtc(asOfDttm, getBusinessTimezone());
+      if (!utc) return;
+      params.set("as_of_dttm", utc);
+    }
     const seq = ++loadSeq.current;
     const data = await api.listRecords(dictionary.name, params);
     if (seq !== loadSeq.current) return;
@@ -130,26 +159,34 @@ export function RecordsPanel({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-2">
-        <Input
-          data-testid="record-search"
-          placeholder="Поиск"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-40"
-        />
+        <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+          Поиск
+          <Input
+            data-testid="record-search"
+            aria-label="Поиск"
+            placeholder="Поиск"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-40"
+          />
+        </label>
         <FieldSelect
           testId="filter-field"
           value={filterField}
           onValueChange={setFilterField}
           options={fieldOptions}
         />
-        <Input
-          data-testid="filter-value"
-          placeholder="Фильтр"
-          value={filterValue}
-          onChange={(e) => setFilterValue(e.target.value)}
-          className="w-36"
-        />
+        <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+          Значение фильтра
+          <Input
+            data-testid="filter-value"
+            aria-label="Значение фильтра"
+            placeholder="Фильтр"
+            value={filterValue}
+            onChange={(e) => setFilterValue(e.target.value)}
+            className="w-36"
+          />
+        </label>
         <FieldSelect
           testId="sort-by"
           value={sortBy}
@@ -175,7 +212,7 @@ export function RecordsPanel({
               }
               options={[
                 { value: "date", label: "Дата, конец дня" },
-                { value: "datetime", label: "Дата и время UTC" },
+                { value: "datetime", label: `Дата и время (${timeZone})` },
               ]}
             />
             {asOfMode === "date" ? (
@@ -189,16 +226,12 @@ export function RecordsPanel({
               </label>
             ) : (
               <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Состояние на момент
-                <Input
-                  data-testid="as-of-dttm"
-                  type="datetime-local"
-                  step="0.000001"
+                Состояние на момент ({timeZone})
+                <DateTimeField
+                  testId="as-of-dttm"
+                  timeZone={timeZone}
                   value={asOfDttm}
-                  onChange={(e) => setAsOfDttm(e.target.value)}
-                  onInput={(e) =>
-                    setAsOfDttm((e.target as HTMLInputElement).value)
-                  }
+                  onChange={setAsOfDttm}
                 />
               </label>
             )}
@@ -301,7 +334,7 @@ export function RecordsPanel({
                 <TableRow key={index}>
                   {dictionary.fields.map((field) => (
                     <TableCell key={field.name}>
-                      {String(row[field.name] ?? "")}
+                      {displayValue(field, row[field.name])}
                     </TableCell>
                   ))}
                 </TableRow>
@@ -324,7 +357,7 @@ export function RecordsPanel({
             <TableRow key={index}>
               {visibleFields.map((field) => (
                 <TableCell key={field.name}>
-                  {String(row[field.name] ?? "")}
+                  {displayValue(field, row[field.name])}
                 </TableCell>
               ))}
               <TableCell>
@@ -458,13 +491,13 @@ export function RecordsPanel({
           </div>
           {dictionary.historized && (
             <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-              Дата действия
-              <Input
-                data-testid="effective-at"
-                placeholder="ГГГГ-ММ-ДДTчч:мм:сс"
+              Дата действия ({timeZone})
+              <DateTimeField
+                testId="effective-at"
+                timeZone={timeZone}
                 disabled={!writable}
                 value={effectiveAt}
-                onChange={(e) => setEffectiveAt(e.target.value)}
+                onChange={setEffectiveAt}
               />
             </label>
           )}
@@ -474,16 +507,12 @@ export function RecordsPanel({
               disabled={!writable || saving}
               onClick={() => {
                 if (savingRef.current) return;
-                if (invalidEffectiveAt()) return;
+                const effective = effectiveUtc();
+                if (effective === null) return;
                 savingRef.current = true;
                 setSaving(true);
                 api
-                  .insertRecord(
-                    dictionary.name,
-                    draft,
-                    "добавление",
-                    effectiveAt,
-                  )
+                  .insertRecord(dictionary.name, draft, "добавление", effective)
                   .then(() => {
                     setDraft({});
                     setEditingKey(null);
@@ -504,7 +533,8 @@ export function RecordsPanel({
               disabled={!writable || saving}
               onClick={() => {
                 if (savingRef.current) return;
-                if (invalidEffectiveAt()) return;
+                const effective = effectiveUtc();
+                if (effective === null) return;
                 if (
                   editingKey &&
                   businessFields.some(
@@ -519,12 +549,7 @@ export function RecordsPanel({
                 savingRef.current = true;
                 setSaving(true);
                 api
-                  .updateRecord(
-                    dictionary.name,
-                    draft,
-                    "изменение",
-                    effectiveAt,
-                  )
+                  .updateRecord(dictionary.name, draft, "изменение", effective)
                   .then(() => loadRef.current())
                   .catch((err: Error) => setError(err.message))
                   .finally(() => {
@@ -560,9 +585,10 @@ export function RecordsPanel({
           const row = pendingDelete;
           setPendingDelete(null);
           if (!row) return;
-          if (invalidEffectiveAt()) return;
+          const effective = effectiveUtc();
+          if (effective === null) return;
           api
-            .deleteRecord(dictionary.name, row, "удаление", effectiveAt)
+            .deleteRecord(dictionary.name, row, "удаление", effective)
             .then(() => loadRef.current())
             .catch((err: Error) => setError(err.message));
         }}

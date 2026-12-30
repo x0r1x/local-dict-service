@@ -1,15 +1,33 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { initAuth, loadMe, logout } from "../shared/auth/session";
 import type { Me } from "../shared/api/types";
-import { WorkspacePage } from "../pages/WorkspacePage";
 import { Toaster } from "../shared/ui/sonner";
+
+const WorkspacePage = lazy(() =>
+  import("../pages/WorkspacePage").then((module) => ({
+    default: module.WorkspacePage,
+  })),
+);
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState("");
-  const dark =
-    typeof document !== "undefined" &&
-    document.documentElement.classList.contains("dark");
+  const [dark, setDark] = useState(
+    () =>
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark"),
+  );
+
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setDark(document.documentElement.classList.contains("dark"));
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     initAuth()
@@ -40,7 +58,9 @@ export function App() {
           </div>
         </div>
       ) : (
-        <WorkspacePage me={me} onLogout={() => logout()} />
+        <Suspense fallback={<div className="p-6">Загрузка…</div>}>
+          <WorkspacePage me={me} onLogout={() => logout()} />
+        </Suspense>
       )}
     </>
   );

@@ -26,6 +26,7 @@ from dict_service.config import Settings, get_settings
 from dict_service.domain.errors import PreconditionError, PreconditionRequiredError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, Principal
 from dict_service.domain.permissions import Permission
+from dict_service.domain.scd.scd2.strategy import require_zoned_moment
 
 router = APIRouter(prefix="/api/v1")
 
@@ -117,6 +118,7 @@ def public_config(settings: Annotated[Settings, Depends(get_settings)]) -> Publi
         keycloak_url=settings.keycloak_public_url,
         realm=settings.keycloak_realm,
         client_id=settings.keycloak_client_id,
+        business_timezone=settings.business_timezone,
     )
 
 
@@ -233,9 +235,9 @@ def list_records(
         page=page,
         page_size=page_size,
         snapshot_id=snapshot_id,
-        as_of=as_of,
+        as_of=require_zoned_moment(as_of),
         as_of_date=as_of_date,
-        as_of_dttm=as_of_dttm,
+        as_of_dttm=require_zoned_moment(as_of_dttm),
     )
     return RecordPageOut(
         items=page_data.items,
@@ -302,7 +304,9 @@ def insert_record(
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
     expected = _require_match(service, principal, name, if_match)
-    return service.insert_record(principal, name, payload.values, payload.comment, expected, payload.effective_at)
+    return service.insert_record(
+        principal, name, payload.values, payload.comment, expected, require_zoned_moment(payload.effective_at)
+    )
 
 
 @router.put("/dictionaries/{name}/records")
@@ -315,7 +319,13 @@ def update_record(
 ) -> dict[str, Any]:
     expected = _require_match(service, principal, name, if_match)
     return service.update_record(
-        principal, name, payload.values, payload.values, payload.comment, expected, payload.effective_at
+        principal,
+        name,
+        payload.values,
+        payload.values,
+        payload.comment,
+        expected,
+        require_zoned_moment(payload.effective_at),
     )
 
 
@@ -328,7 +338,9 @@ def delete_record(
     if_match: Annotated[str | None, Header()] = None,
 ) -> None:
     expected = _require_match(service, principal, name, if_match)
-    service.delete_record(principal, name, payload.values, payload.comment, expected, payload.effective_at)
+    service.delete_record(
+        principal, name, payload.values, payload.comment, expected, require_zoned_moment(payload.effective_at)
+    )
 
 
 @router.post("/dictionaries/{name}/import/preview", response_model=ImportPreviewOut)
@@ -395,7 +407,7 @@ async def commit_import(
         mode,
         comment,
         expected,
-        effective_at or None,
+        require_zoned_moment(effective_at or None),
     )
     return ImportValidationOut(
         valid=result.valid,

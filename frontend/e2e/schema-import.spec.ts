@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import fs from "node:fs";
 import {
   chooseOption,
@@ -86,11 +86,10 @@ test("импорт CSV и XLSX, негативные файлы и экспор�
     .getByTestId("import-file")
     .setInputFiles(writeTemp("bad.csv", 'code,name\n"unterminated'));
   await page.getByTestId("import-preview").click();
-  await expect(
-    page
-      .getByTestId("import-error")
-      .or(page.getByTestId("import-preview-rows")),
-  ).toBeVisible();
+  await expect(page.getByTestId("import-error")).toContainText(
+    "Не удалось прочитать файл",
+  );
+  await expect(page.getByTestId("import-preview-rows")).toHaveCount(0);
 
   await page
     .getByTestId("import-file")

@@ -128,6 +128,7 @@ class PublicConfigOut(BaseModel):
     keycloak_url: str
     realm: str
     client_id: str
+    business_timezone: str
 
 
 class RollbackIn(BaseModel):

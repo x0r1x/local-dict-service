@@ -289,7 +289,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
         "POST",
         f"/api/v1/dictionaries/{DICT}/records",
         headers={"If-Match": admin.etag(DICT)},
-        json={"values": intraday, "comment": "intraday insert", "effective_at": "2024-06-10T08:00:00.000001"},
+        json={"values": intraday, "comment": "intraday insert", "effective_at": "2024-06-10T08:00:00.000001Z"},
     )
     assert created_echo.status_code == 201, created_echo.text
     for index, title in enumerate(("Echo 2", "Echo 3", "Echo 4"), start=1):
@@ -300,13 +300,13 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
             json={
                 "values": {**intraday, "title": title},
                 "comment": f"intraday {index}",
-                "effective_at": f"2024-06-10T1{index}:00:00.123456",
+                "effective_at": f"2024-06-10T1{index}:00:00.123456Z",
             },
         )
         assert response.status_code == 200, response.text
     end_of_day = admin.records(DICT, as_of_date="2024-06-10")
     assert next(row for row in end_of_day if row["sku"] == "E-5")["title"] == "Echo 4"
-    midday = admin.records(DICT, as_of_dttm="2024-06-10T11:30:00")
+    midday = admin.records(DICT, as_of_dttm="2024-06-10T11:30:00Z")
     assert next(row for row in midday if row["sku"] == "E-5")["title"] == "Echo 2"
     versions = admin.request("GET", f"/api/v1/dictionaries/{DICT}/records/history", params={"sku": "E-5"})
     assert versions.status_code == 200, versions.text

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { login, openDictionary, users } from "./helpers";
 
 test("admin видит создание, удаление, схему и откат", async ({ page }) => {
@@ -51,28 +51,26 @@ test("viewer получает понятный 403 при прямой запи�
   );
   await page.reload();
   const token = (await pending).headers().authorization;
-  const response = await request.post(
-    "http://localhost:8080/api/v1/dictionaries",
-    {
-      headers: { Authorization: token, "Content-Type": "application/json" },
-      data: {
-        name: "forbidden_dict",
-        title: "x",
-        description: "",
-        fields: [
-          {
-            name: "code",
-            type: "string",
-            required: true,
-            primary_key: true,
-            unique: true,
-            description: "",
-          },
-        ],
-        comment: "x",
-      },
+  const origin = test.info().project.use.baseURL || "http://localhost:8080";
+  const response = await request.post(`${origin}/api/v1/dictionaries`, {
+    headers: { Authorization: token, "Content-Type": "application/json" },
+    data: {
+      name: "forbidden_dict",
+      title: "x",
+      description: "",
+      fields: [
+        {
+          name: "code",
+          type: "string",
+          required: true,
+          primary_key: true,
+          unique: true,
+          description: "",
+        },
+      ],
+      comment: "x",
     },
-  );
+  });
   expect(response.status()).toBe(403);
   const body = await response.json();
   expect(String(body.detail)).toMatch(/прав|запрещ|Недостаточно/i);

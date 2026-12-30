@@ -69,7 +69,9 @@ export function WorkspacePage({
               data-testid="theme-ops"
               size="sm"
               variant={theme === "ops" ? "secondary" : "ghost"}
-              className={theme === "ops" ? "" : "text-header-foreground"}
+              className={
+                theme === "ops" ? "" : "bg-[#064e78] text-header-foreground"
+              }
               onClick={() => chooseTheme("ops")}
             >
               Операционный
@@ -78,7 +80,9 @@ export function WorkspacePage({
               data-testid="theme-dark"
               size="sm"
               variant={theme === "dark" ? "secondary" : "ghost"}
-              className={theme === "dark" ? "" : "text-header-foreground"}
+              className={
+                theme === "dark" ? "" : "bg-[#064e78] text-header-foreground"
+              }
               onClick={() => chooseTheme("dark")}
             >
               Тёмный
@@ -98,7 +102,7 @@ export function WorkspacePage({
             {me.role}
           </Badge>
           <Button
-            className="bg-white/15 text-header-foreground hover:bg-white/25"
+            className="bg-[#064e78] text-header-foreground hover:bg-[#053e60]"
             data-testid="logout"
             variant="secondary"
             onClick={onLogout}

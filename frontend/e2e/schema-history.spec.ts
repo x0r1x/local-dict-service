@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import {
   chooseOption,
   confirmAction,
@@ -52,6 +52,22 @@ test("схема: переименование, удаление, описани
   await page.getByTestId("schema-name-1").fill("draft");
   await page.getByTestId("schema-reset").click();
   await expect(page.getByTestId("schema-name-1")).toHaveValue("title");
+});
+
+test("сохранение схемы SCD2 не теряет колонки интервала", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_scd2schema");
+  await createDictionary(page, { name, historized: true });
+  await page.getByTestId("tab-schema").click();
+  await page.getByTestId("schema-doc-1").fill("Название");
+  await page.getByTestId("save-schema").click();
+  await page.getByTestId("tab-records").click();
+  await expect(
+    page.getByRole("columnheader", { name: "valid_from_dttm" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("columnheader", { name: "valid_to_dttm" }),
+  ).toBeVisible();
 });
 
 test("снимок не предок отклоняется, одинаковые снимки дают пустой diff", async ({

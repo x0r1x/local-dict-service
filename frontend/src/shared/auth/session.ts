@@ -2,11 +2,17 @@ import Keycloak from "keycloak-js";
 import type { Me, PublicConfig } from "../api/types";
 
 let keycloak: Keycloak | null = null;
+let businessTimezone = "Europe/Moscow";
+
+export function getBusinessTimezone() {
+  return businessTimezone;
+}
 
 export async function initAuth(): Promise<Keycloak> {
   const config = (await fetch("/api/v1/config").then((response) =>
     response.json(),
   )) as PublicConfig;
+  businessTimezone = config.business_timezone || "Europe/Moscow";
   keycloak = new Keycloak({
     url: config.keycloak_url,
     realm: config.realm,

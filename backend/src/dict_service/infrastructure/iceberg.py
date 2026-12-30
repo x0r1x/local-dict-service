@@ -130,14 +130,24 @@ class IcebergDictionaryStore:
         self._settings = settings
         self._locks: dict[str, threading.RLock] = {}
         self._locks_guard = threading.Lock()
-        self._catalog_lock = threading.RLock()
+        self._local = threading.local()
         patch_hive_client()
         _ensure_bucket(settings)
         self._open_catalog()
 
+    @property
+    def _catalog(self):
+        # HiveCatalog keeps one Thrift socket and is not thread-safe. FastAPI runs
+        # sync routes in a thread pool, so each thread gets its own catalog client.
+        catalog = getattr(self._local, "catalog", None)
+        if catalog is None:
+            self._open_catalog()
+            catalog = self._local.catalog
+        return catalog
+
     def _open_catalog(self) -> None:
         settings = self._settings
-        self._catalog = load_catalog(
+        self._local.catalog = load_catalog(
             "hive",
             **{
                 "type": "hive",
@@ -150,33 +160,30 @@ class IcebergDictionaryStore:
             },
         )
         try:
-            self._catalog.create_namespace(settings.dict_namespace)
+            self._local.catalog.create_namespace(settings.dict_namespace)
         except NamespaceAlreadyExistsError:
             pass
 
     def _retry_catalog(self, action):
-        # HiveCatalog keeps one Thrift socket. FastAPI runs sync routes in a thread pool,
-        # so concurrent calls otherwise close the socket under another request.
-        with self._catalog_lock:
-            last_error: Exception | None = None
-            for attempt in range(3):
-                try:
-                    return action()
-                except Exception as exc:
-                    last_error = exc
-                    broken = (
-                        "Transport not open" in str(exc)
-                        or exc.__class__.__name__ == "TTransportException"
-                        or (isinstance(exc, AttributeError) and ("recv" in str(exc) or "settimeout" in str(exc)))
-                    )
-                    if not broken:
-                        raise
-                    self._open_catalog()
-                    if attempt == 2:
-                        raise
-            if last_error is not None:
-                raise last_error
-            raise RuntimeError("catalog retry failed")
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                return action()
+            except Exception as exc:
+                last_error = exc
+                broken = (
+                    "Transport not open" in str(exc)
+                    or exc.__class__.__name__ == "TTransportException"
+                    or (isinstance(exc, AttributeError) and ("recv" in str(exc) or "settimeout" in str(exc)))
+                )
+                if not broken:
+                    raise
+                self._open_catalog()
+                if attempt == 2:
+                    raise
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("catalog retry failed")
 
     def _lock(self, name: str) -> threading.RLock:
         with self._locks_guard:
@@ -343,7 +350,10 @@ class IcebergDictionaryStore:
                     raise
             if table.current_snapshot() is None:
                 empty = self._arrow(dictionary, [])
-                table.append(empty, snapshot_properties=self._props(author, comment, "create"))
+                try:
+                    table.append(empty, snapshot_properties=self._props(author, comment, "create"))
+                except CommitFailedException as exc:
+                    raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
 
         try:
             self._retry_catalog(create)
@@ -430,7 +440,7 @@ class IcebergDictionaryStore:
         author: str,
         comment: str,
     ) -> Dictionary:
-        with self._lock(name), self._catalog_lock:
+        with self._lock(name):
             table = self._load(name)
             current_fields = list(table.schema().fields)
             current_by_id = {field.field_id: field for field in current_fields}

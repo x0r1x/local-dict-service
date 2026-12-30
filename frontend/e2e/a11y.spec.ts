@@ -1,28 +1,52 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { login, openDictionary } from "./helpers";
 
-async function contrastRatio(page: Page) {
-  return page.evaluate(() => {
-    const parse = (value: string) =>
-      (value.match(/\d+/g) || ["0", "0", "0"]).slice(0, 3).map(Number);
-    const channel = (value: number) => {
-      const scaled = value / 255;
-      return scaled <= 0.03928
-        ? scaled / 12.92
-        : ((scaled + 0.055) / 1.055) ** 2.4;
-    };
-    const luminance = (rgb: number[]) =>
-      0.2126 * channel(rgb[0]) +
-      0.7152 * channel(rgb[1]) +
-      0.0722 * channel(rgb[2]);
-    const style = getComputedStyle(document.body);
-    const foreground = luminance(parse(style.color));
-    const background = luminance(parse(style.backgroundColor));
-    const lighter = Math.max(foreground, background);
-    const darker = Math.min(foreground, background);
-    return (lighter + 0.05) / (darker + 0.05);
-  });
+async function contrastOf(page: Page, selector: string) {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((node) => {
+      const parse = (value: string) =>
+        (value.match(/\d+/g) || ["0", "0", "0"]).slice(0, 3).map(Number);
+      const channel = (value: number) => {
+        const scaled = value / 255;
+        return scaled <= 0.03928
+          ? scaled / 12.92
+          : ((scaled + 0.055) / 1.055) ** 2.4;
+      };
+      const luminance = (rgb: number[]) =>
+        0.2126 * channel(rgb[0]) +
+        0.7152 * channel(rgb[1]) +
+        0.0722 * channel(rgb[2]);
+      const style = getComputedStyle(node);
+      let backgroundColor = style.backgroundColor;
+      let parent = node.parentElement;
+      while (
+        parent &&
+        (backgroundColor === "rgba(0, 0, 0, 0)" ||
+          backgroundColor === "transparent")
+      ) {
+        backgroundColor = getComputedStyle(parent).backgroundColor;
+        parent = parent.parentElement;
+      }
+      const foreground = luminance(parse(style.color));
+      const background = luminance(parse(backgroundColor));
+      const lighter = Math.max(foreground, background);
+      const darker = Math.min(foreground, background);
+      return (lighter + 0.05) / (darker + 0.05);
+    });
+}
+
+async function expectReadable(page: Page) {
+  expect(await contrastOf(page, "body")).toBeGreaterThan(4.5);
+  expect(
+    await contrastOf(page, '[data-testid="create-dictionary"]'),
+  ).toBeGreaterThan(4.5);
+  expect(
+    await contrastOf(page, '[data-testid="record-delete"]'),
+  ).toBeGreaterThan(4.5);
+  expect(await contrastOf(page, ".text-muted-foreground")).toBeGreaterThan(4.5);
 }
 
 async function expectNoCriticalAxe(page: Page) {
@@ -35,34 +59,29 @@ async function expectNoCriticalAxe(page: Page) {
   expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);
 }
 
-test("тёмная тема читаема на основных экранах, axe без critical и serious", async ({
-  page,
-}) => {
-  await login(page, "admin", "admin");
-  await page.getByTestId("theme-dark").click();
-  await expect(page.locator("html")).toHaveClass(/dark/);
+async function checkTheme(page: Page, theme: "ops" | "dark") {
+  await page.getByTestId(theme === "dark" ? "theme-dark" : "theme-ops").click();
+  if (theme === "dark") await expect(page.locator("html")).toHaveClass(/dark/);
+  else await expect(page.locator("html")).not.toHaveClass(/dark/);
   await openDictionary(page, "countries");
-  expect(await contrastRatio(page)).toBeGreaterThan(4.5);
+  await expectReadable(page);
   await expectNoCriticalAxe(page);
-
   await page.getByTestId("tab-schema").click();
-  expect(await contrastRatio(page)).toBeGreaterThan(4.5);
   await expectNoCriticalAxe(page);
-
   await page.getByTestId("tab-import").click();
-  expect(await contrastRatio(page)).toBeGreaterThan(4.5);
   await expectNoCriticalAxe(page);
-
   await page.getByTestId("tab-history").click();
-  expect(await contrastRatio(page)).toBeGreaterThan(4.5);
   await expectNoCriticalAxe(page);
-
   await page.getByTestId("create-dictionary").click();
   await expect(page.getByTestId("dict-name")).toBeVisible();
-  expect(await contrastRatio(page)).toBeGreaterThan(4.5);
   await expectNoCriticalAxe(page);
-  await page.getByTestId("theme-ops").click();
-  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await page.getByTestId("create-cancel").click();
+}
+
+test("обе темы читаемы, axe без critical и serious", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await checkTheme(page, "ops");
+  await checkTheme(page, "dark");
 });
 
 test("диалоги закрываются по Escape и удерживают фокус", async ({ page }) => {
@@ -82,7 +101,6 @@ test("диалоги закрываются по Escape и удерживают 
   await expect(page.getByTestId("confirm-cancel")).toHaveCount(0);
   await expect(page.getByTestId("records-table")).toContainText("AM");
 
-  await page.getByTestId("record-versions").count();
   await openDictionary(page, "products");
   await page.getByTestId("record-versions").first().click();
   await expect(page.getByTestId("record-history")).toBeVisible();

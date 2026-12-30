@@ -52,6 +52,28 @@ def attach_system_fields(fields: list[FieldSchema], valid_from: str, valid_to: s
     return [*fields, *system_fields(valid_from, valid_to)]
 
 
+def require_zoned_moment(value: datetime | str | None) -> datetime | None:
+    """Accept an instant only when the client sent an explicit offset or Z.
+
+    Stored SCD2 values stay naive UTC. A naive client value is rejected so a
+    browser's local clock cannot be mistaken for UTC.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            raise ValidationError("Момент времени должен содержать часовой пояс, например 2024-06-10T10:00:00Z")
+        return value.astimezone(UTC).replace(tzinfo=None)
+    text = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValidationError("Некорректная дата действия") from exc
+    if parsed.tzinfo is None:
+        raise ValidationError("Момент времени должен содержать часовой пояс, например 2024-06-10T10:00:00Z")
+    return parsed.astimezone(UTC).replace(tzinfo=None)
+
+
 def parse_moment(value: datetime | str | None, *, default_now: bool = False) -> datetime:
     if value is None or value == "":
         if default_now:

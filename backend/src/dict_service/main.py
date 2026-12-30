@@ -91,6 +91,29 @@ def create_app(
 
     app.openapi = custom_openapi  # type: ignore[method-assign]
 
+    keycloak_origin = settings.keycloak_public_url.rstrip("/")
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        docs = request.url.path.startswith(("/api/v1/docs", "/api/v1/redoc"))
+        script_src = "'self' https://cdn.jsdelivr.net 'unsafe-inline'" if docs else "'self'"
+        style_src = "'self' https://cdn.jsdelivr.net" if docs else "'self'"
+        img_src = "'self' data: https://fastapi.tiangolo.com" if docs else "'self' data:"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            f"connect-src 'self' {keycloak_origin}; "
+            f"img-src {img_src}; "
+            f"style-src {style_src}; "
+            f"script-src {script_src}; "
+            "frame-src 'self' " + keycloak_origin + "; "
+            "base-uri 'self'; "
+            "form-action 'self' " + keycloak_origin
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
+
     static_dir = Path(settings.static_dir) if settings.static_dir else None
     if static_dir and static_dir.exists():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="ui")

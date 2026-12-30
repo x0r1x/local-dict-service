@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { chooseOption, createDictionary, login, uniqueName } from "./helpers";
 
 test("правка записи: успех, типы, обязательность, ключ, уникальность, длина и отмена", async ({
@@ -18,10 +18,11 @@ test("правка записи: успех, типы, обязательнос�
   await page.getByTestId("field-name").fill("Первая");
   await page.getByTestId("field-qty").fill("2");
   await page.getByTestId("field-active").fill("да");
-  await page.getByTestId("field-released").fill("2024-06-10");
+  await page.getByTestId("field-released").fill("10.06.2024");
   await page.getByTestId("field-iso").fill("AA");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("Первая");
+  await expect(page.getByTestId("records-table")).toContainText("10.06.2024");
 
   await page.getByTestId("field-code").fill("E-2");
   await page.getByTestId("field-name").fill("Вторая");
@@ -86,19 +87,19 @@ test("будущая дата действия и некорректная да�
   await createDictionary(page, { name, historized: true });
   await page.getByTestId("field-code").fill("F-1");
   await page.getByTestId("field-name").fill("Сейчас");
-  await page.getByTestId("effective-at").fill("2024-06-10T08:00:00");
+  await page.getByTestId("effective-at").fill("10.06.2024 08:00");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("Сейчас");
 
   await page.getByTestId("record-edit").click();
   await page.getByTestId("field-name").fill("Потом");
-  await page.getByTestId("effective-at").fill("2099-01-01T00:00:00");
+  await page.getByTestId("effective-at").fill("01.01.2099 00:00");
   await page.getByTestId("record-save").click();
   await expect(page.getByTestId("records-table")).toContainText("Сейчас");
   await expect(page.getByTestId("records-table")).not.toContainText("Потом");
 
   await chooseOption(page, "as-of-mode", "datetime");
-  await page.getByTestId("as-of-dttm").fill("2099-01-02T00:00");
+  await page.getByTestId("as-of-dttm").fill("02.01.2099 00:00");
   await expect(page.getByTestId("as-of-dttm")).not.toHaveValue("");
   await page.getByTestId("apply-filters").click();
   await expect(page.getByTestId("records-table")).toContainText("Потом");

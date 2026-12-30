@@ -5,12 +5,6 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: [
-      "dist",
-      "e2e",
-      "playwright-report",
-      "test-results",
-      "playwright.config.ts",
-    ],
+    ignores: ["dist", "playwright-report", "test-results"],
   },
 );

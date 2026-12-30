@@ -32,6 +32,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     etags.set(decodeURIComponent(dictionaryMatch[1]), etag);
   }
   if (!response.ok) {
+    if (response.status === 412 && dictionaryMatch) {
+      const name = decodeURIComponent(dictionaryMatch[1]);
+      await request<Dictionary>(
+        `/api/v1/dictionaries/${encodeURIComponent(name)}`,
+      ).catch(() => undefined);
+    }
     throw await readError(response, "Ошибка запроса");
   }
   if (response.status === 204) {

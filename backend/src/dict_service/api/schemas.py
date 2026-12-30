@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from dict_service.domain.models import FieldType
 
@@ -28,7 +28,9 @@ class FieldOut(FieldIn):
 
 
 class DictionaryCreate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
     name: str
+    schema_name: str = Field(min_length=1, alias="schema")
     title: str = ""
     description: str = ""
     fields: list[FieldIn]
@@ -40,7 +42,10 @@ class DictionaryCreate(BaseModel):
 
 
 class DictionaryOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
     name: str
+    schema_name: str = Field(default="", alias="schema")
+    qualified_name: str = ""
     title: str
     description: str
     fields: list[FieldOut]

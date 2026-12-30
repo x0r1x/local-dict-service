@@ -137,6 +137,49 @@
         ]
       }
     },
+    "/api/v1/schemas": {
+      "get": {
+        "summary": "List Schemas",
+        "operationId": "list_schemas_api_v1_schemas_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "items": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "type": "object",
+                  "title": "Response List Schemas Api V1 Schemas Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/dictionaries": {
       "get": {
         "summary": "List Dictionaries",
@@ -1547,6 +1590,11 @@
             "type": "string",
             "title": "Name"
           },
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Schema"
+          },
           "title": {
             "type": "string",
             "title": "Title",
@@ -1605,6 +1653,7 @@
         "type": "object",
         "required": [
           "name",
+          "schema",
           "fields"
         ],
         "title": "DictionaryCreate"
@@ -1614,6 +1663,16 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "schema": {
+            "type": "string",
+            "title": "Schema",
+            "default": ""
+          },
+          "qualified_name": {
+            "type": "string",
+            "title": "Qualified Name",
+            "default": ""
           },
           "title": {
             "type": "string",

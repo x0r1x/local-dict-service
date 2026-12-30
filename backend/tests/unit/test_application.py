@@ -28,6 +28,7 @@ def test_create_crud_and_history() -> None:
             FieldSchema("name", FieldType.STRING, required=True),
         ],
         comment="create",
+        schema="dicts",
     )
     service.insert_record(USER, "countries", {"code": "RU", "name": "Россия"}, "insert")
     page = service.list_records(
@@ -132,6 +133,7 @@ def test_viewer_cannot_write() -> None:
         description="",
         fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
         comment="create",
+        schema="dicts",
     )
     try:
         service.insert_record(VIEWER, "currencies", {"code": "RUB"}, "nope")
@@ -149,6 +151,7 @@ def test_user_cannot_rollback_or_change_schema() -> None:
         description="",
         fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
         comment="create",
+        schema="dicts",
     )
     try:
         service.rollback(USER, "currencies", created.current_snapshot_id or 1, "no")
@@ -181,6 +184,7 @@ def test_import_csv_preview_and_commit() -> None:
             FieldSchema("name", FieldType.STRING, required=True),
         ],
         comment="create",
+        schema="dicts",
     )
     content = "code,name\nKZ,Казахстан\n".encode()
     preview = service.preview_import(USER, "countries", "countries.csv", content)

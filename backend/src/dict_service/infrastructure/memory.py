@@ -7,20 +7,45 @@ from datetime import UTC, datetime
 from typing import Any
 
 from dict_service.application.querying import apply_query
-from dict_service.domain.errors import ConflictError, NotFoundError, PreconditionError
+from dict_service.domain.errors import ConflictError, ForbiddenError, NotFoundError, PreconditionError
 from dict_service.domain.models import Dictionary, FieldSchema, RecordPage, SnapshotDiff, SnapshotInfo
-from dict_service.domain.validation import record_key
+from dict_service.domain.validation import record_key, validate_table_name
 
 
 class InMemoryDictionaryStore:
     """Combined repository and snapshot history used by unit tests."""
 
-    def __init__(self) -> None:
+    def __init__(self, schemas: list[str] | None = None, refuse_open: set[str] | None = None) -> None:
         self.tables: dict[str, Dictionary] = {}
         self.rows: dict[str, list[dict[str, Any]]] = {}
         self.snapshots: dict[str, list[SnapshotInfo]] = {}
         self.history_rows: dict[str, dict[int, list[dict[str, Any]]]] = {}
         self._next_snapshot = 1
+        self._schemas = list(schemas) if schemas is not None else ["dicts"]
+        self._refuse_open = refuse_open or set()
+
+    def list_allowed_schemas(self) -> list[str]:
+        names: list[str] = []
+        for name in self._schemas:
+            if name not in names:
+                names.append(name)
+        return sorted(names)
+
+    def require_schema(self, schema: str) -> str:
+        schema = validate_table_name(schema)
+        allowed = self.list_allowed_schemas()
+        if not allowed:
+            raise ForbiddenError("Нет разрешённых схем. Обратитесь к администратору системы.")
+        if schema not in allowed or schema in self._refuse_open:
+            raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.")
+        return schema
+
+    def _identify(self, dictionary: Dictionary) -> Dictionary:
+        if dictionary.schema and not dictionary.qualified_name:
+            dictionary.qualified_name = f"{dictionary.schema}.{dictionary.name}"
+        elif dictionary.schema:
+            dictionary.qualified_name = f"{dictionary.schema}.{dictionary.name}"
+        return dictionary
 
     @contextmanager
     def exclusive_write(self, name: str, expected_snapshot_id: int | None | str) -> Iterator[None]:
@@ -38,7 +63,7 @@ class InMemoryDictionaryStore:
         for table in self.tables.values():
             clone = deepcopy(table)
             clone.record_count = len(self.rows.get(table.name, []))
-            result.append(clone)
+            result.append(self._identify(clone))
         return result
 
     def get_dictionary(self, name: str) -> Dictionary:
@@ -49,12 +74,14 @@ class InMemoryDictionaryStore:
             clone.record_count = sum(1 for row in self.rows.get(name, []) if row.get("is_current") and not row.get("deleted_flg"))
         else:
             clone.record_count = len(self.rows.get(name, []))
-        return clone
+        return self._identify(clone)
 
     def create_dictionary(self, dictionary: Dictionary, *, author: str, comment: str) -> Dictionary:
         if dictionary.name in self.tables:
             raise ConflictError(f"Справочник {dictionary.name} уже существует")
         stored = deepcopy(dictionary)
+        stored.schema = self.require_schema(stored.schema)
+        stored.qualified_name = f"{stored.schema}.{stored.name}"
         stored.fields = [
             FieldSchema(
                 name=field.name,

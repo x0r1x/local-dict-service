@@ -23,6 +23,7 @@ export async function waitForSettledUi(page: Page) {
 }
 
 export async function login(page: Page, username: string, password: string) {
+  await page.context().clearCookies();
   await page.goto("/");
   await page.locator("#username").fill(username);
   await page.locator("#password").fill(password);
@@ -95,9 +96,13 @@ from dict_service.config import Settings
 from dict_service.domain.models import FieldSchema, FieldType
 from dict_service.infrastructure.iceberg import IcebergDictionaryStore
 
-settings = Settings(seed_demo=False)
+settings = Settings(
+    seed_demo=False,
+    s3_access_key="dict-service",
+    s3_secret_key="dict-service-secret",
+)
 store = IcebergDictionaryStore(settings)
-ident = store._ident(${JSON.stringify(name)})
+ident = "dicts." + ${JSON.stringify(name)}
 try:
     store._catalog.drop_table(ident)
 except Exception:
@@ -108,8 +113,8 @@ store._catalog.create_table(
         FieldSchema("code", FieldType.STRING, required=True, primary_key=True),
         FieldSchema("name", FieldType.STRING, required=True),
     ]),
-    location=f"{settings.warehouse_uri.rstrip('/')}/{settings.dict_namespace}/${name}",
-    properties={"dict.title": "Без снимка", "format-version": "2"},
+    location=f"{settings.warehouse_uri.rstrip('/')}/dicts/" + ${JSON.stringify(name)},
+    properties={"dict.title": "Без снимка", "dict.schema": "dicts", "format-version": "2"},
 )
 `;
   execFileSync("uv", ["run", "python", "-c", script], {
@@ -133,6 +138,9 @@ export async function createDictionary(
 ) {
   await openCatalog(page);
   await page.getByTestId("create-dictionary").click();
+  const schema = page.getByTestId("dict-schema");
+  await expect(schema).toBeVisible();
+  await expect(schema).toHaveValue("dicts");
   await page.getByTestId("dict-name").fill(options.name);
   await page.getByTestId("dict-title").fill(options.name);
   await chooseOption(

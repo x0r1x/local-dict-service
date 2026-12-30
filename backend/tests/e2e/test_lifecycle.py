@@ -206,7 +206,14 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     created = admin.request(
         "POST",
         "/api/v1/dictionaries",
-        json={"name": DICT, "title": "Товары", "description": "e2e", "fields": schema, "comment": "create products"},
+        json={
+            "name": DICT,
+            "schema": "dicts",
+            "title": "Товары",
+            "description": "e2e",
+            "fields": schema,
+            "comment": "create products",
+        },
     )
     assert created.status_code == 201, created.text
     keep = admin.request(
@@ -214,6 +221,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
         "/api/v1/dictionaries",
         json={
             "name": KEEP,
+            "schema": "dicts",
             "title": "Keep",
             "fields": [{"name": "code", "type": "string", "primary_key": True}],
             "comment": "create keep",

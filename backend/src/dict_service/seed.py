@@ -1,9 +1,14 @@
+import logging
+
 from dict_service.application.services import DictionaryService
-from dict_service.domain.errors import ConflictError
+from dict_service.domain.errors import ConflictError, ForbiddenError
 from dict_service.domain.models import FieldSchema, FieldType, Principal
 from dict_service.domain.permissions import AppRole
 
+logger = logging.getLogger(__name__)
+
 SEED_PRINCIPAL = Principal(username="seed", role=AppRole.ADMIN, claims={"preferred_username": "seed"})
+DEMO_SCHEMA = "dicts"
 
 COUNTRIES = [
     {"code": "RU", "name": "Россия", "iso3": "RUS"},
@@ -23,6 +28,18 @@ CURRENCIES = [
 
 
 def seed_demo(service: DictionaryService) -> None:
+    try:
+        allowed = service.list_schemas(SEED_PRINCIPAL)
+        if DEMO_SCHEMA not in allowed:
+            logger.error("Схема dicts недоступна учётке сервиса, демо-справочники не созданы")
+            return
+        service._repository.require_schema(DEMO_SCHEMA)
+    except ForbiddenError:
+        logger.error("Схема dicts недоступна учётке сервиса, демо-справочники не созданы")
+        return
+    except Exception:
+        logger.exception("Не удалось проверить схему dicts, демо-справочники не созданы")
+        return
     _ensure_table(
         service,
         name="countries",
@@ -65,6 +82,7 @@ def _seed_products(service: DictionaryService) -> None:
             fields=fields,
             comment="seed",
             historized=True,
+            schema=DEMO_SCHEMA,
         )
     except ConflictError:
         pass
@@ -132,6 +150,7 @@ def _ensure_table(
             fields=fields,
             comment="seed",
             historized=False,
+            schema=DEMO_SCHEMA,
         )
     except ConflictError:
         existing = service.get_dictionary(SEED_PRINCIPAL, name)

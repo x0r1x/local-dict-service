@@ -147,9 +147,9 @@ function CatalogItem({
         </div>
         <div
           className="truncate text-sm text-muted-foreground"
-          title={`${item.name} · ${item.record_count ?? 0}`}
+          title={`${item.qualified_name || item.name} · ${item.record_count ?? 0}`}
         >
-          {item.name} · {item.record_count ?? 0}
+          {item.qualified_name || item.name} · {item.record_count ?? 0}
         </div>
       </a>
       <Button

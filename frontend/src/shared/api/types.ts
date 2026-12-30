@@ -21,6 +21,8 @@ export interface FieldSchema {
 
 export interface Dictionary {
   name: string;
+  schema?: string;
+  qualified_name?: string;
   title: string;
   description: string;
   fields: FieldSchema[];

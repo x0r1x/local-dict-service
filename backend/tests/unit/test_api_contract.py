@@ -67,6 +67,7 @@ def test_service_account_can_write_records() -> None:
         headers=headers,
         json={
             "name": "countries",
+            "schema": "dicts",
             "fields": [
                 {"name": "code", "type": "string", "primary_key": True},
                 {"name": "name", "type": "string", "required": True},
@@ -147,7 +148,7 @@ def test_schema_if_match_conflict() -> None:
     client.post(
         "/api/v1/dictionaries",
         headers=headers,
-        json={"name": "countries", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
+        json={"name": "countries", "schema": "dicts", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
     )
     response = client.put(
         "/api/v1/dictionaries/countries/schema",

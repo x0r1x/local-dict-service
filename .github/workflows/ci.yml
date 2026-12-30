@@ -34,20 +34,20 @@ jobs:
           cache-dependency-glob: backend/uv.lock
       - name: Start MinIO and Hive Metastore
         working-directory: deploy
-        run: docker compose up -d --build postgres minio minio-init hive-metastore
+        run: docker compose up -d --build postgres minio minio-init hive-metastore hive-init
       - name: Wait for Hive Metastore
         working-directory: deploy
         run: |
           for i in $(seq 1 60); do
             if docker compose exec -T hive-metastore bash -c 'echo > /dev/tcp/localhost/9083'; then
-              exit 0
+              break
             fi
             sleep 5
           done
-          docker compose logs
-          exit 1
+          docker compose wait hive-init
+          docker compose exec -T hive-metastore bash -c 'echo > /dev/tcp/localhost/9083'
       - run: uv sync --frozen --group dev --group test
-      - run: RUN_INTEGRATION=1 HIVE_URI=thrift://localhost:9083 S3_ENDPOINT=http://localhost:9000 uv run pytest tests/integration -q
+      - run: RUN_INTEGRATION=1 HIVE_URI=thrift://localhost:9083 S3_ENDPOINT=http://localhost:9000 AWS_EC2_METADATA_DISABLED=true AWS_REGION=us-east-1 uv run pytest tests/integration -q
 
   e2e:
     runs-on: ubuntu-latest

@@ -27,6 +27,7 @@ def test_scd2_update_backdate_delete_and_as_of() -> None:
             FieldSchema("title", FieldType.STRING, required=True, unique=True),
         ],
         comment="create",
+        schema="dicts",
     )
     service.insert_record(
         ADMIN, "products", {"sku": "A-1", "title": "Alpha"}, "insert", effective_at="2024-01-01T00:00:00"
@@ -103,6 +104,7 @@ def test_scd2_import_closes_missing_keys() -> None:
             FieldSchema("title", FieldType.STRING, required=True),
         ],
         comment="create",
+        schema="dicts",
     )
     service.commit_import(
         ADMIN,

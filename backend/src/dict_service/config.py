@@ -13,7 +13,6 @@ class Settings(BaseSettings):
     s3_secret_key: str = "minioadmin"
     s3_bucket: str = "warehouse"
     s3_region: str = "us-east-1"
-    dict_namespace: str = "dicts"
     seed_demo: bool = True
     business_timezone: str = "Europe/Moscow"
     app_environment: str = "stand"

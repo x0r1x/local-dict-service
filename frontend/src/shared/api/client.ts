@@ -72,10 +72,12 @@ async function mutate<T>(
 
 export const api = {
   listDictionaries: () => request<Dictionary[]>("/api/v1/dictionaries"),
+  listSchemas: () => request<{ items: { name: string }[] }>("/api/v1/schemas"),
   getDictionary: (name: string) =>
     request<Dictionary>(`/api/v1/dictionaries/${name}`),
   createDictionary: (payload: {
     name: string;
+    schema: string;
     title: string;
     description: string;
     fields: FieldSchema[];

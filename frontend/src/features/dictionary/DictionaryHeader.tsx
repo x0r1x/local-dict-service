@@ -39,7 +39,9 @@ export function DictionaryHeader({
             </div>
             <div className="flex items-center gap-2">
               <Badge>{dictionary.historized ? "SCD2" : "SCD1"}</Badge>
-              <span className="text-muted-foreground">{dictionary.name}</span>
+              <span className="text-muted-foreground">
+                {dictionary.qualified_name || dictionary.name}
+              </span>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">

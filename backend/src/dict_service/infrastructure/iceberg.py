@@ -10,10 +10,11 @@ from typing import Any
 import boto3
 import pyarrow as pa
 from botocore.client import Config
+from botocore.exceptions import ClientError
 from pyiceberg.catalog import load_catalog
 from pyiceberg.exceptions import (
     CommitFailedException,
-    NamespaceAlreadyExistsError,
+    NoSuchNamespaceError,
     NoSuchTableError,
     TableAlreadyExistsError,
 )
@@ -33,9 +34,9 @@ from pyiceberg.types import (
 
 from dict_service.application.querying import apply_query
 from dict_service.config import Settings
-from dict_service.domain.errors import ConflictError, NotFoundError, PreconditionError, ValidationError
+from dict_service.domain.errors import ConflictError, ForbiddenError, NotFoundError, PreconditionError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType, RecordPage, SnapshotDiff, SnapshotInfo
-from dict_service.domain.validation import record_key
+from dict_service.domain.validation import record_key, validate_table_name
 from dict_service.infrastructure.hive_compat import patch_hive_client
 
 TYPE_MAP = {
@@ -83,9 +84,17 @@ def _ensure_bucket(settings: Settings) -> None:
         region_name=settings.s3_region,
         config=Config(s3={"addressing_style": "path"}),
     )
-    names = [bucket["Name"] for bucket in client.list_buckets().get("Buckets", [])]
-    if settings.s3_bucket not in names:
-        client.create_bucket(Bucket=settings.s3_bucket)
+    try:
+        client.head_bucket(Bucket=settings.s3_bucket)
+    except ClientError as exc:
+        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        code = str(exc.response.get("Error", {}).get("Code", ""))
+        # Prefix-scoped ListBucket denies HeadBucket even when the warehouse exists.
+        if status == 403 or code in {"403", "AccessDenied", "Forbidden"}:
+            return
+        raise RuntimeError(f"Бакет склада {settings.s3_bucket} недоступен") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Бакет склада {settings.s3_bucket} недоступен") from exc
 
 
 def _summary_map(snapshot: Any) -> dict[str, str]:
@@ -159,10 +168,6 @@ class IcebergDictionaryStore:
                 "s3.region": settings.s3_region,
             },
         )
-        try:
-            self._local.catalog.create_namespace(settings.dict_namespace)
-        except NamespaceAlreadyExistsError:
-            pass
 
     def _retry_catalog(self, action):
         last_error: Exception | None = None
@@ -201,14 +206,75 @@ class IcebergDictionaryStore:
                     raise PreconditionError()
             yield
 
-    def _ident(self, name: str) -> str:
-        return f"{self._settings.dict_namespace}.{name}"
+    def list_allowed_schemas(self) -> list[str]:
+        names: list[str] = []
+        try:
+            idents = self._retry_catalog(lambda: self._catalog.list_namespaces())
+        except Exception:
+            return []
+        for ident in idents:
+            name = ident[0] if isinstance(ident, tuple) else str(ident)
+            if name not in names:
+                names.append(name)
+        return sorted(names)
+
+    def require_schema(self, schema: str) -> str:
+        schema = validate_table_name(schema)
+        allowed = self.list_allowed_schemas()
+        if not allowed:
+            raise ForbiddenError("Нет разрешённых схем. Обратитесь к администратору системы.")
+        if schema not in allowed:
+            raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.")
+        try:
+            self._catalog.load_namespace_properties(schema)
+        except Exception as exc:
+            raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.") from exc
+        return schema
+
+    def _ident(self, name: str, schema: str | None = None) -> str:
+        if schema:
+            return f"{schema}.{name}"
+        found_schema, _table = self._find_table(name)
+        return f"{found_schema}.{name}"
+
+    def _is_dictionary_table(self, table) -> bool:
+        return any(str(key).startswith("dict.") for key in table.metadata.properties)
+
+    def _schema_of(self, table) -> str:
+        props = table.metadata.properties
+        stored = props.get("dict.schema")
+        if stored:
+            return stored
+        ident = table.name()
+        if isinstance(ident, tuple) and len(ident) >= 2:
+            return str(ident[-2])
+        location = table.location() or ""
+        without_scheme = location.split("://", 1)[-1]
+        _bucket, _, prefix = without_scheme.partition("/")
+        parts = [part for part in prefix.strip("/").split("/") if part]
+        return parts[0] if parts else ""
+
+    def _find_table(self, name: str):
+        matches: list[tuple[str, object]] = []
+        for schema in self.list_allowed_schemas():
+            try:
+                table = self._retry_catalog(lambda schema=schema: self._catalog.load_table(f"{schema}.{name}"))
+            except (NoSuchTableError, NoSuchNamespaceError):
+                continue
+            except Exception:
+                continue
+            if not self._is_dictionary_table(table):
+                continue
+            matches.append((self._schema_of(table) or schema, table))
+        if not matches:
+            raise NotFoundError(f"Справочник {name} не найден")
+        if len(matches) > 1:
+            raise ConflictError(f"Справочник {name} уже существует")
+        return matches[0]
 
     def _load(self, name: str):
-        try:
-            return self._retry_catalog(lambda: self._catalog.load_table(self._ident(name)))
-        except NoSuchTableError as exc:
-            raise NotFoundError(f"Справочник {name} не найден") from exc
+        _schema, table = self._find_table(name)
+        return table
 
     def _write(self, action):
         try:
@@ -264,6 +330,7 @@ class IcebergDictionaryStore:
                 )
             )
         current = table.current_snapshot()
+        schema = self._schema_of(table)
         return Dictionary(
             name=name,
             title=props.get("dict.title", name),
@@ -275,6 +342,8 @@ class IcebergDictionaryStore:
             historized=historized,
             valid_from_column=valid_from,
             valid_to_column=valid_to,
+            schema=schema,
+            qualified_name=f"{schema}.{name}" if schema else name,
         )
 
     def _schema(self, fields: list[FieldSchema]) -> Schema:
@@ -323,34 +392,83 @@ class IcebergDictionaryStore:
             "dict.valid-from": dictionary.valid_from_column,
             "dict.valid-to": dictionary.valid_to_column,
             "dict.business-key": json.dumps([field.name for field in dictionary.fields if field.primary_key]),
+            "dict.schema": dictionary.schema,
             "format-version": "2",
         }
 
     def list_dictionaries(self) -> list[Dictionary]:
         result = []
-        for ident in self._retry_catalog(lambda: self._catalog.list_tables(self._settings.dict_namespace)):
-            name = ident[-1] if isinstance(ident, tuple) else str(ident).split(".")[-1]
-            result.append(self.get_dictionary(name))
+        seen: set[str] = set()
+        for schema in self.list_allowed_schemas():
+            try:
+                tables = self._retry_catalog(lambda schema=schema: self._catalog.list_tables(schema))
+            except Exception:
+                continue
+            for ident in tables:
+                name = ident[-1] if isinstance(ident, tuple) else str(ident).split(".")[-1]
+                if name in seen:
+                    continue
+                try:
+                    table = self._retry_catalog(lambda schema=schema, name=name: self._catalog.load_table(f"{schema}.{name}"))
+                except Exception:
+                    continue
+                if not self._is_dictionary_table(table):
+                    continue
+                seen.add(name)
+                result.append(self._to_dictionary(name, table))
         return sorted(result, key=lambda item: item.name)
 
     def get_dictionary(self, name: str) -> Dictionary:
-        return self._to_dictionary(name, self._load(name))
+        schema, table = self._find_table(name)
+        dictionary = self._to_dictionary(name, table)
+        if not dictionary.schema:
+            dictionary.schema = schema
+            dictionary.qualified_name = f"{schema}.{name}"
+        return dictionary
 
     def create_dictionary(self, dictionary: Dictionary, *, author: str, comment: str) -> Dictionary:
-        location = f"{self._settings.warehouse_uri.rstrip('/')}/{self._settings.dict_namespace}/{dictionary.name}"
+        schema = self.require_schema(dictionary.schema)
+        dictionary.schema = schema
+        dictionary.qualified_name = f"{schema}.{dictionary.name}"
+        try:
+            self.get_dictionary(dictionary.name)
+        except NotFoundError:
+            pass
+        else:
+            raise ConflictError(f"Справочник {dictionary.name} уже существует")
+        props = self._catalog.load_namespace_properties(schema)
+        database_location = str(props.get("location") or props.get("LOCATION") or "").rstrip("/")
+        if not database_location:
+            raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.")
+        location = f"{database_location}/{dictionary.name}"
+        ident = f"{schema}.{dictionary.name}"
         self._pending_valid_from = dictionary.valid_from_column if dictionary.historized else None
+
         def create() -> None:
             try:
                 table = self._catalog.create_table(
-                    self._ident(dictionary.name),
+                    ident,
                     schema=self._schema(dictionary.fields),
                     location=location,
                     properties=self._table_properties(dictionary),
                 )
             except TableAlreadyExistsError:
-                table = self._catalog.load_table(self._ident(dictionary.name))
+                table = self._catalog.load_table(ident)
                 if table.current_snapshot() is not None:
                     raise
+            except ForbiddenError:
+                raise
+            except Exception as exc:
+                if "Transport not open" in str(exc) or exc.__class__.__name__ == "TTransportException":
+                    raise
+                refused = isinstance(exc, PermissionError) or exc.__class__.__name__ in {
+                    "MetaException",
+                    "NoSuchNamespaceError",
+                }
+                text = str(exc).lower()
+                if refused or "denied" in text or "permission" in text or "not authorized" in text or "forbidden" in text:
+                    raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.") from exc
+                raise
             if table.current_snapshot() is None:
                 empty = self._arrow(dictionary, [])
                 try:
@@ -362,6 +480,8 @@ class IcebergDictionaryStore:
             self._retry_catalog(create)
         except TableAlreadyExistsError as exc:
             raise ConflictError(f"Справочник {dictionary.name} уже существует") from exc
+        except ForbiddenError:
+            raise
         except Exception as exc:
             if "Transport not open" not in str(exc) and exc.__class__.__name__ != "TTransportException":
                 raise
@@ -380,11 +500,10 @@ class IcebergDictionaryStore:
         without_scheme = location.split("://", 1)[-1]
         bucket, _, prefix = without_scheme.partition("/")
         normalized = prefix.strip("/")
-        expected = f"{self._settings.dict_namespace}/{name}"
-        if bucket != self._settings.s3_bucket or normalized != expected or ".." in normalized.split("/"):
+        if bucket != self._settings.s3_bucket or not normalized or ".." in normalized.split("/"):
             raise ValidationError(
                 "Отказ очищать объекты вне префикса таблицы",
-                details={"location": location, "expected": f"{self._settings.s3_bucket}/{expected}"},
+                details={"location": location, "name": name},
             )
         client = boto3.client(
             "s3",
@@ -410,9 +529,9 @@ class IcebergDictionaryStore:
 
     def delete_dictionary(self, name: str) -> None:
         with self._lock(name):
-            table = self._load(name)
+            schema, table = self._find_table(name)
             location = table.location()
-            self._retry_catalog(lambda: self._catalog.drop_table(self._ident(name)))
+            self._retry_catalog(lambda: self._catalog.drop_table(f"{schema}.{name}"))
             self._purge_location(name, location)
 
     def _schema_matches(self, actual: list[FieldSchema], expected: list[FieldSchema]) -> bool:

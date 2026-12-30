@@ -41,6 +41,7 @@ def create_countries(client: TestClient) -> str:
         headers=auth("admin-token"),
         json={
             "name": "countries",
+            "schema": "dicts",
             "title": "Страны",
             "fields": [
                 {"name": "code", "type": "string", "primary_key": True},
@@ -66,6 +67,7 @@ def test_viewer_can_list_but_cannot_create() -> None:
         headers=auth("viewer-token"),
         json={
             "name": "countries",
+            "schema": "dicts",
             "fields": [{"name": "code", "type": "string", "primary_key": True}],
         },
     )
@@ -78,7 +80,7 @@ def test_user_can_write_records_but_not_create_table() -> None:
     denied = client.post(
         "/api/v1/dictionaries",
         headers=auth("user-token"),
-        json={"name": "x", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
+        json={"name": "x", "schema": "dicts", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
     )
     assert denied.status_code == 403
     inserted = client.post(

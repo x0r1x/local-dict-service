@@ -26,11 +26,13 @@ export function DictionaryDetail({
   const [travel, setTravel] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [createRequest, setCreateRequest] = useState(0);
 
   useEffect(() => {
     setFields(dictionary.fields);
     setTravel(null);
     setError("");
+    setCreateRequest(0);
   }, [dictionary.name, dictionary.current_snapshot_id]);
 
   return (
@@ -47,22 +49,7 @@ export function DictionaryDetail({
         }}
         onAdd={() => {
           setTab("records");
-          const first = dictionary.fields.find((field) => !field.system);
-          const testId = `field-${first?.name || "code"}`;
-          const started = Date.now();
-          const focusField = () => {
-            const field = document.querySelector<HTMLElement>(
-              `[data-testid="${testId}"]`,
-            );
-            if (field) {
-              field.focus();
-              return;
-            }
-            if (Date.now() - started < 2000) {
-              requestAnimationFrame(focusField);
-            }
-          };
-          requestAnimationFrame(focusField);
+          setCreateRequest((current) => current + 1);
         }}
         onDelete={() => setConfirmDelete(true)}
       />
@@ -113,6 +100,8 @@ export function DictionaryDetail({
                 dictionary={dictionary}
                 me={me}
                 snapshotId={travel}
+                createRequest={createRequest}
+                onCreateHandled={() => setCreateRequest(0)}
               />
             </TabsContent>
             <TabsContent value="schema">

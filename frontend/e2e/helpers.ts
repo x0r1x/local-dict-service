@@ -10,6 +10,18 @@ export const users = {
   viewer: { username: "viewer", password: "viewer", role: "viewer" },
 } as const;
 
+export async function waitForSettledUi(page: Page) {
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (animation) =>
+          animation.playState !== "running" &&
+          animation.playState !== "pending",
+      ),
+  );
+}
+
 export async function login(page: Page, username: string, password: string) {
   await page.goto("/");
   await page.locator("#username").fill(username);
@@ -30,6 +42,20 @@ export async function confirmAction(page: Page, accept: boolean) {
 export async function clickRowAction(page: Page, testId: string, index = 0) {
   await page.getByTestId("record-actions").nth(index).click();
   await page.getByTestId(testId).click();
+}
+
+export async function openCreatePanel(page: Page) {
+  await page.getByTestId("add-record").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+}
+
+export async function closeRecordPanel(page: Page) {
+  if ((await page.getByTestId("record-panel").count()) === 0) return;
+  await page.getByTestId("record-cancel").click();
+  if (await page.getByTestId("confirm-accept").isVisible()) {
+    await page.getByTestId("confirm-accept").click();
+  }
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
 }
 
 export async function confirmRecordDelete(

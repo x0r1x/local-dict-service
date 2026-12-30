@@ -32,11 +32,19 @@ export function DateField({
   value,
   onChange,
   disabled,
+  invalid: invalidProp,
+  describedBy,
+  onInvalidChange,
+  showLocalError = true,
 }: {
   testId: string;
   value: string;
   onChange: (iso: string) => void;
   disabled?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
+  onInvalidChange?: (invalid: boolean) => void;
+  showLocalError?: boolean;
 }) {
   const [text, setText] = useState(toDisplay(value));
   const [invalid, setInvalid] = useState(false);
@@ -45,30 +53,37 @@ export function DateField({
   useEffect(() => {
     setText(toDisplay(value));
     setInvalid(false);
+    onInvalidChange?.(false);
   }, [value]);
 
   return (
     <div className="flex items-center gap-1">
       <Input
+        id={testId}
         data-testid={testId}
         disabled={disabled}
         placeholder="ДД.ММ.ГГГГ"
+        aria-invalid={invalid || invalidProp || undefined}
+        aria-describedby={describedBy}
         value={text}
         onChange={(event) => {
           const next = event.target.value;
           setText(next);
           if (!next) {
             setInvalid(false);
+            onInvalidChange?.(false);
             onChange("");
             return;
           }
           const iso = toIso(next);
           if (iso) {
             setInvalid(false);
+            onInvalidChange?.(false);
             onChange(iso);
             return;
           }
           setInvalid(true);
+          onInvalidChange?.(true);
         }}
       />
       <Popover>
@@ -94,12 +109,13 @@ export function DateField({
             }
             onSelect={(date) => {
               setInvalid(false);
+              onInvalidChange?.(false);
               onChange(date ? format(date, "yyyy-MM-dd") : "");
             }}
           />
         </PopoverContent>
       </Popover>
-      {invalid && (
+      {invalid && showLocalError && (
         <span className="text-destructive" data-testid={`${testId}-error`}>
           Некорректная дата
         </span>

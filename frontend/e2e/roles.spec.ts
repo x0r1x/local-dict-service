@@ -8,7 +8,7 @@ test("admin видит создание, удаление, схему и отк�
   await openDictionary(page, "products");
   await expect(page.getByTestId("delete-dictionary")).toBeEnabled();
   await expect(page.getByTestId("tab-import")).toBeEnabled();
-  await expect(page.getByTestId("record-insert")).toBeEnabled();
+  await expect(page.getByTestId("add-record")).toBeEnabled();
   await page.getByTestId("tab-schema").click();
   await expect(page.getByTestId("save-schema")).toBeVisible();
   await page.getByTestId("tab-history").click();
@@ -30,7 +30,7 @@ test("user может менять записи и импорт, но не со�
   await openDictionary(page, "products");
   await expect(page.getByTestId("delete-dictionary")).toHaveCount(0);
   await expect(page.getByTestId("tab-import")).toBeEnabled();
-  await expect(page.getByTestId("record-insert")).toBeEnabled();
+  await expect(page.getByTestId("add-record")).toBeEnabled();
   await page.getByTestId("tab-schema").click();
   await expect(page.getByTestId("save-schema")).toHaveCount(0);
   await page.getByTestId("tab-history").click();
@@ -53,10 +53,11 @@ test("viewer видит отключённые действия записи", a
   await page.getByTestId("record-actions").first().click();
   await expect(page.getByTestId("record-edit")).toBeDisabled();
   await expect(page.getByTestId("record-delete")).toBeDisabled();
-  await expect(page.getByTestId("record-insert")).toBeDisabled();
+  await expect(page.getByTestId("add-record")).toBeDisabled();
   await expect(page.getByTestId("viewer-readonly")).toHaveText(
     "Просмотр, поиск и выгрузка доступны. Изменение записей недоступно.",
   );
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
 });
 
 test("viewer получает понятный 403 при прямой записи через API", async ({

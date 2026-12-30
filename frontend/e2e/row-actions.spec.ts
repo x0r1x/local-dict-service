@@ -3,15 +3,19 @@ import { expect, test } from "./fixtures";
 import {
   chooseOption,
   clickRowAction,
+  closeRecordPanel,
   confirmRecordDelete,
   createDictionary,
   login,
   openCatalog,
+  openCreatePanel,
   openDictionary,
   uniqueName,
+  waitForSettledUi,
 } from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
+  await waitForSettledUi(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
@@ -50,14 +54,17 @@ test("меню строки открывает правку и удаляет з
 
   const name = uniqueName("ui_row");
   await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("K-1");
   await page.getByTestId("field-name").fill("Ключ");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("K-1");
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
   await clickRowAction(page, "record-edit");
   await expect(page.getByTestId("record-edit")).toHaveCount(0);
+  await expect(page.getByTestId("record-panel")).toBeVisible();
   await expect(page.getByTestId("field-name")).toHaveValue("Ключ");
-  await page.getByTestId("record-cancel").click();
+  await closeRecordPanel(page);
 
   await page.getByTestId("delete-dictionary").click();
   await expect(page.getByTestId("delete-key")).toHaveCount(0);
@@ -132,6 +139,7 @@ test("составной ключ сверяется как code / name", async 
   await page.getByTestId("schema-pk-1").check();
   await page.getByTestId("create-submit").click();
   await openDictionary(page, name);
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("K-1");
   await page.getByTestId("field-name").fill("Ключ");
   await page.getByTestId("record-insert").click();
@@ -179,6 +187,7 @@ test("снимок отключает правку и удаление, отка
   await login(page, "admin", "admin");
   const name = uniqueName("ui_rowsnap");
   await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("S-1");
   await page.getByTestId("field-name").fill("Снимок");
   await page.getByTestId("effective-at").fill("10.06.2024 08:00");
@@ -206,6 +215,7 @@ test("ключ удаления: пробел, регистр, Enter и обры
   await login(page, "admin", "admin");
   const name = uniqueName("ui_rowneg");
   await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("K-1");
   await page.getByTestId("field-name").fill("Ключ");
   await page.getByTestId("record-insert").click();

@@ -1,8 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
-import { login, openDictionary } from "./helpers";
+import { login, openDictionary, waitForSettledUi } from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
+  await waitForSettledUi(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();

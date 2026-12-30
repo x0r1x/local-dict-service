@@ -1,8 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
-import { login, openDictionary } from "./helpers";
+import { login, openDictionary, waitForSettledUi } from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
+  await waitForSettledUi(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
@@ -27,7 +28,10 @@ test("заголовок страницы держит главное дейст
   await expect(page.getByTestId("export-xlsx")).toBeVisible();
   await expect(page.getByTestId("delete-dictionary")).toBeEnabled();
   await page.getByTestId("add-record").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
   await expect(page.getByTestId("field-code")).toBeFocused();
+  await page.getByTestId("record-cancel").click();
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
   await page.getByTestId("page-history").click();
   await expect(page.getByTestId("history-current")).toBeVisible();
   await page.getByTestId("add-record").click();

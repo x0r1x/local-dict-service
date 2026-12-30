@@ -2,8 +2,10 @@ import { expect, test } from "./fixtures";
 import {
   chooseOption,
   clickRowAction,
+  closeRecordPanel,
   createDictionary,
   login,
+  openCreatePanel,
   uniqueName,
 } from "./helpers";
 
@@ -20,6 +22,7 @@ test("правка записи: успех, типы, обязательнос�
   await page.getByTestId("save-schema").click();
   await page.getByTestId("tab-records").click();
 
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("E-1");
   await page.getByTestId("field-name").fill("Первая");
   await page.getByTestId("field-qty").fill("2");
@@ -30,6 +33,7 @@ test("правка записи: успех, типы, обязательнос�
   await expect(page.getByTestId("records-table")).toContainText("Первая");
   await expect(page.getByTestId("records-table")).toContainText("10.06.2024");
 
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("E-2");
   await page.getByTestId("field-name").fill("Вторая");
   await page.getByTestId("field-qty").fill("10");
@@ -40,6 +44,10 @@ test("правка записи: успех, типы, обязательнос�
   await expect(page.getByTestId("records-table")).toContainText("Вторая");
 
   await clickRowAction(page, "record-edit");
+  await expect(page.getByTestId("field-code")).toBeDisabled();
+  await expect(page.getByTestId("field-code-locked")).toHaveText(
+    "Первичный ключ после создания не меняется.",
+  );
   await page.getByTestId("field-name").fill("Исправленная");
   await page.getByTestId("record-save").click();
   await expect(page.getByTestId("records-table")).toContainText("Исправленная");
@@ -47,43 +55,49 @@ test("правка записи: успех, типы, обязательнос�
   await clickRowAction(page, "record-edit");
   await page.getByTestId("field-qty").fill("abc");
   await page.getByTestId("record-save").click();
-  await expect(page.getByTestId("records-error")).toContainText(
+  await expect(page.getByTestId("record-error-summary")).toContainText(
+    "некорректное значение",
+  );
+  await expect(page.getByTestId("field-qty-error")).toContainText(
     "некорректное значение",
   );
 
   await page.getByTestId("field-qty").fill("2");
   await page.getByTestId("field-name").fill("");
   await page.getByTestId("record-save").click();
-  await expect(page.getByTestId("records-error")).toContainText("обязательно");
+  await expect(page.getByTestId("record-error-summary")).toContainText(
+    "обязательно",
+  );
+  await expect(page.getByTestId("field-name-error")).toContainText(
+    "обязательно",
+  );
 
   await page.getByTestId("field-name").fill("Исправленная");
   const code = await page.getByTestId("field-code").inputValue();
-  await page.getByTestId("field-code").fill("E-9");
-  await page.getByTestId("record-save").click();
-  await expect(page.getByTestId("records-error")).toContainText(
-    "Первичный ключ нельзя изменить",
-  );
+  await expect(page.getByTestId("field-code")).toBeDisabled();
   await expect(page.getByTestId("records-table")).toContainText(code);
 
-  await page.getByTestId("field-code").fill(code);
   await page.getByTestId("field-iso").fill(code === "E-1" ? "BB" : "AA");
   await page.getByTestId("record-save").click();
-  await expect(page.getByTestId("records-error")).toContainText("уникальн");
+  await expect(page.getByTestId("record-error-summary")).toContainText(
+    "уникальн",
+  );
 
   const longValue = "я".repeat(1000);
   await page.getByTestId("field-iso").fill(code === "E-1" ? "AA" : "BB");
   await page.getByTestId("field-name").fill(longValue);
   await page.getByTestId("record-save").click();
   await expect(page.getByTestId("records-table")).toContainText("яяя");
+  await clickRowAction(page, "record-edit");
   await expect(page.getByTestId("field-name")).toHaveAttribute(
     "maxlength",
     "1000",
   );
+  await closeRecordPanel(page);
 
   await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Черновик");
-  await page.getByTestId("record-cancel").click();
-  await expect(page.getByTestId("field-name")).toHaveValue("");
+  await closeRecordPanel(page);
   await expect(page.getByTestId("records-table")).not.toContainText("Черновик");
 });
 
@@ -91,6 +105,7 @@ test("будущая дата действия и некорректная да�
   await login(page, "admin", "admin");
   const name = uniqueName("ui_future");
   await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("F-1");
   await page.getByTestId("field-name").fill("Сейчас");
   await page.getByTestId("effective-at").fill("10.06.2024 08:00");
@@ -116,12 +131,15 @@ test("будущая дата действия и некорректная да�
     "Некорректная дата",
   );
 
-  await page.getByTestId("record-cancel").click();
+  await openCreatePanel(page);
   await page.getByTestId("effective-at").fill("not-a-date");
   await page.getByTestId("field-code").fill("F-2");
   await page.getByTestId("field-name").fill("Ошибка");
   await page.getByTestId("record-insert").click();
-  await expect(page.getByTestId("records-error")).toContainText(
+  await expect(page.getByTestId("record-error-summary")).toContainText(
+    /дата|Некорректн/i,
+  );
+  await expect(page.getByTestId("effective-at-error")).toContainText(
     /дата|Некорректн/i,
   );
 });
@@ -138,6 +156,7 @@ test("фильтр без совпадений, пустые значения и
     ["N-3", "Россия", "", "нет", "2024-06-10"],
   ];
   for (const [code, title, qty, active, released] of rows) {
+    await openCreatePanel(page);
     await page.getByTestId("field-code").fill(code);
     await page.getByTestId("field-name").fill(title);
     await page.getByTestId("field-qty").fill(qty);

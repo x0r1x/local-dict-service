@@ -7,12 +7,15 @@ import {
   createDictionary,
   login,
   openCatalog,
+  openCreatePanel,
   openDictionary,
   uniqueName,
+  waitForSettledUi,
   writeTemp,
 } from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
+  await waitForSettledUi(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
@@ -37,6 +40,7 @@ async function seedTwo(page: import("@playwright/test").Page) {
     ["B-1", "Первая"],
     ["B-2", "Вторая"],
   ] as const) {
+    await openCreatePanel(page);
     await page.getByTestId("field-code").fill(code);
     await page.getByTestId("field-name").fill(title);
     await page.getByTestId("record-insert").click();
@@ -147,10 +151,12 @@ test("CSV берёт только выбранные видимые столбц
   await login(page, "admin", "admin");
   const name = uniqueName("ui_bulkcsv");
   await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("C-1");
   await page.getByTestId("field-name").fill('Имя, "кавычка"');
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("C-1");
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("C-2");
   await page.getByTestId("field-name").fill("=SUM(1)");
   await page.getByTestId("record-insert").click();
@@ -199,6 +205,7 @@ test("составной ключ, поиск, страница и пустой 
   await page.getByTestId("schema-pk-1").check();
   await page.getByTestId("create-submit").click();
   await openDictionary(page, composite);
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("K-1");
   await page.getByTestId("field-name").fill("Ключ");
   await page.getByTestId("record-insert").click();
@@ -245,6 +252,7 @@ test("редактор удаляет выбранные, снимок и SCD2",
   await login(page, "admin", "admin");
   const name = uniqueName("ui_bulksnap");
   await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("S-1");
   await page.getByTestId("field-name").fill("Снимок");
   await page.getByTestId("effective-at").fill("10.06.2024 08:00");
@@ -258,6 +266,7 @@ test("редактор удаляет выбранные, снимок и SCD2",
 
   const snap = uniqueName("ui_bulksnap2");
   await createDictionary(page, { name: snap, historized: true });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("S-2");
   await page.getByTestId("field-name").fill("Живая");
   await page.getByTestId("effective-at").fill("10.06.2024 10:00");

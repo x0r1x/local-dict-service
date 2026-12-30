@@ -83,8 +83,14 @@ export function WorkspacePage({
   );
 
   function chooseTheme(next: "ops" | "dark") {
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.classList.toggle("dark", next === "dark");
     setTheme(next);
     localStorage.setItem("dict-theme", next);
+    requestAnimationFrame(() => {
+      root.classList.remove("theme-switching");
+    });
   }
 
   const crumb = creating

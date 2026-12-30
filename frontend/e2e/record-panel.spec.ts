@@ -77,6 +77,18 @@ test("кнопки панели: календарь, ссылка сводки, 
   await expect(page.getByTestId("confirm-accept")).toBeVisible();
   await page.getByTestId("confirm-cancel").click();
   await expect(page.getByTestId("record-panel")).toBeVisible();
+  await expect(page.getByTestId("effective-at")).toHaveValue(
+    "10.06.2024 08:00",
+  );
+  await expect(page.getByTestId("field-name")).toHaveValue("Панель");
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const panel = document.querySelector('[data-testid="record-panel"]');
+        return Boolean(panel && panel.contains(document.activeElement));
+      }),
+    )
+    .toBeTruthy();
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("Панель");
 
@@ -211,6 +223,31 @@ test("во время сохранения панель не закрывает�
   await expect(page.getByTestId("records-table")).toContainText("S-1");
   await expect(page.getByTestId("record-panel")).toHaveCount(0);
   await page.unroute(`**/api/v1/dictionaries/${name}/records`);
+});
+
+test("сохранение клавишей Enter возвращает фокус на кнопку открытия", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_enter");
+  await createDictionary(page, { name, historized: false });
+  await page.getByTestId("add-record").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await page.getByTestId("field-code").fill("E-1");
+  await page.getByTestId("field-name").fill("Enter");
+  await page.getByTestId("field-name").press("Enter");
+  await expect(page.getByTestId("records-table")).toContainText("E-1");
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+  await expect(page.getByTestId("add-record")).toBeFocused();
+
+  await page.getByTestId("record-actions").first().click();
+  await page.getByTestId("record-edit").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await page.getByTestId("field-name").fill("Enter 2");
+  await page.getByTestId("field-name").press("Enter");
+  await expect(page.getByTestId("records-table")).toContainText("Enter 2");
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+  await expect(page.getByTestId("record-actions").first()).toBeFocused();
 });
 
 test("после закрытия фокус возвращается на кнопку открытия", async ({

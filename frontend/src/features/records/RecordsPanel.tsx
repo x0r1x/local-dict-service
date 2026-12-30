@@ -96,6 +96,7 @@ export function RecordsPanel({
   const initialDraft = useRef("");
   const invalidDates = useRef<Record<string, boolean>>({});
   const openerRef = useRef<HTMLElement | null>(null);
+  const discardFocusRef = useRef<HTMLElement | null>(null);
   const saveSeq = useRef(0);
   const panelSession = useRef(0);
   const [density, setDensity] = useState<"comfortable" | "compact">(() =>
@@ -162,14 +163,20 @@ export function RecordsPanel({
   }
 
   function restoreOpener() {
+    const active = document.activeElement;
+    const panel = document.querySelector('[data-testid="record-panel"]');
+    const focusElsewhere =
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      document.contains(active) &&
+      !(panel && panel.contains(active));
+    if (focusElsewhere) return;
     const opener = openerRef.current;
-    window.setTimeout(() => {
-      if (opener && document.contains(opener)) opener.focus();
-      else
-        document
-          .querySelector<HTMLElement>('[data-testid="add-record"]')
-          ?.focus();
-    }, 0);
+    if (opener && document.contains(opener)) {
+      opener.focus();
+      return;
+    }
+    document.querySelector<HTMLElement>('[data-testid="add-record"]')?.focus();
   }
 
   function showPanelErrors(message: string) {
@@ -188,12 +195,13 @@ export function RecordsPanel({
     setSummaryErrors([]);
     setConfirmDiscard(false);
     invalidDates.current = {};
-    restoreOpener();
   }
 
   function requestClosePanel() {
     if (savingRef.current) return;
     if (panelDirty()) {
+      const active = document.activeElement;
+      discardFocusRef.current = active instanceof HTMLElement ? active : null;
       setConfirmDiscard(true);
       return;
     }
@@ -869,6 +877,7 @@ export function RecordsPanel({
         }}
         onEffectiveAt={setEffectiveAt}
         onCloseRequest={requestClosePanel}
+        onCloseAutoFocus={restoreOpener}
         onSave={() => {
           if (savingRef.current || !writable) return;
           const nextErrors: Record<string, string> = {};
@@ -919,6 +928,8 @@ export function RecordsPanel({
                 return;
               closePanel();
               toast.success("Запись сохранена");
+              savingRef.current = false;
+              setSaving(false);
               return loadRef
                 .current()
                 .catch((err: Error) => setError(err.message));
@@ -942,6 +953,10 @@ export function RecordsPanel({
         cancelLabel="Остаться"
         confirmLabel="Закрыть"
         onCancel={() => setConfirmDiscard(false)}
+        onCloseAutoFocus={() => {
+          const target = discardFocusRef.current;
+          if (target && document.contains(target)) target.focus();
+        }}
         onConfirm={closePanel}
       />
       <ConfirmDialog

@@ -20,6 +20,7 @@ export function ConfirmDialog({
   children,
   onCancel,
   onConfirm,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   title: string;
@@ -30,10 +31,17 @@ export function ConfirmDialog({
   children?: ReactNode;
   onCancel: () => void;
   onConfirm: () => void;
+  onCloseAutoFocus?: () => void;
 }) {
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && onCancel()}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          if (!onCloseAutoFocus) return;
+          event.preventDefault();
+          onCloseAutoFocus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

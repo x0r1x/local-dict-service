@@ -31,6 +31,7 @@ export function RecordPanel({
   onEffectiveAt,
   onSave,
   onCloseRequest,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   mode: "create" | "edit";
@@ -48,6 +49,7 @@ export function RecordPanel({
   onEffectiveAt: (value: string) => void;
   onSave: () => void;
   onCloseRequest: () => void;
+  onCloseAutoFocus: () => void;
 }) {
   const summaryRef = useRef<HTMLDivElement>(null);
   const lockKey = mode === "edit";
@@ -85,7 +87,10 @@ export function RecordPanel({
         className="flex w-full flex-col gap-0 overflow-hidden p-0 data-[side=right]:w-full sm:max-w-xl"
         data-testid="record-panel"
         showCloseButton={false}
-        onCloseAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onCloseAutoFocus();
+        }}
       >
         <SheetHeader className="flex-row items-center justify-between border-b border-border">
           <div>

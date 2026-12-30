@@ -15,6 +15,11 @@ import { DateTimeField } from "../../shared/ui/date-time-field";
 import { FieldSelect } from "../../shared/ui/field-select";
 import { Input } from "../../shared/ui/input";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../shared/ui/popover";
+import {
   Sheet,
   SheetContent,
   SheetHeader,
@@ -65,6 +70,22 @@ export function RecordsPanel({
   const [editingKey, setEditingKey] = useState<Record<string, string> | null>(
     null,
   );
+  const [density, setDensity] = useState<"comfortable" | "compact">(() =>
+    localStorage.getItem("dict-density") === "compact"
+      ? "compact"
+      : "comfortable",
+  );
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`dict-columns:${dictionary.name}`);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const savingRef = useRef(false);
   const loadSeq = useRef(0);
   const loadRef = useRef<() => Promise<void>>(async () => undefined);
@@ -96,7 +117,7 @@ export function RecordsPanel({
     }
     return String(value ?? "");
   }
-  const visibleFields = dictionary.historized
+  const tableFields = dictionary.historized
     ? dictionary.fields.filter(
         (field) =>
           !field.system ||
@@ -105,6 +126,11 @@ export function RecordsPanel({
           field.name === "is_current",
       )
     : businessFields;
+  const visibleFields = tableFields.filter(
+    (field) => field.primary_key || !hiddenColumns.includes(field.name),
+  );
+  const cellPad = density === "compact" ? "py-1" : "py-2";
+  const filteredEmpty = total === 0 && Boolean(search || filterValue);
   const fieldOptions = dictionary.fields.map((field) => ({
     value: field.name,
     label: field.name,
@@ -156,97 +182,178 @@ export function RecordsPanel({
     asOfDttm,
   ]);
 
+  useEffect(() => {
+    localStorage.setItem("dict-density", density);
+  }, [density]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      `dict-columns:${dictionary.name}`,
+      JSON.stringify(hiddenColumns),
+    );
+  }, [dictionary.name, hiddenColumns]);
+
+  function sortByColumn(name: string) {
+    if (sortBy === name)
+      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+    else {
+      setSortBy(name);
+      setSortDir("asc");
+    }
+    setPage(1);
+  }
+
+  function resetSearch() {
+    setSearch("");
+    setFilterValue("");
+    setPage(1);
+    const params = new URLSearchParams({
+      page: "1",
+      page_size: String(pageSize),
+      sort_dir: sortDir,
+    });
+    if (sortBy) params.set("sort_by", sortBy);
+    if (snapshotId) params.set("snapshot_id", String(snapshotId));
+    api
+      .listRecords(dictionary.name, params)
+      .then((data) => {
+        setRows(data.items);
+        setTotal(data.total);
+      })
+      .catch((err: Error) => setError(err.message));
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-          Поиск
-          <Input
-            data-testid="record-search"
-            aria-label="Поиск"
-            placeholder="Поиск"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-40"
-          />
-        </label>
-        <FieldSelect
-          testId="filter-field"
-          value={filterField}
-          onValueChange={setFilterField}
-          options={fieldOptions}
-        />
-        <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-          Значение фильтра
-          <Input
-            data-testid="filter-value"
-            aria-label="Значение фильтра"
-            placeholder="Фильтр"
-            value={filterValue}
-            onChange={(e) => setFilterValue(e.target.value)}
-            className="w-36"
-          />
-        </label>
-        <FieldSelect
-          testId="sort-by"
-          value={sortBy}
-          onValueChange={setSortBy}
-          options={fieldOptions}
-        />
-        <FieldSelect
-          testId="sort-dir"
-          value={sortDir}
-          onValueChange={setSortDir}
-          options={[
-            { value: "asc", label: "по возрастанию" },
-            { value: "desc", label: "по убыванию" },
-          ]}
-        />
-        {dictionary.historized && (
-          <>
-            <FieldSelect
-              testId="as-of-mode"
-              value={asOfMode}
-              onValueChange={(value) =>
-                setAsOfMode(value as "date" | "datetime")
-              }
-              options={[
-                { value: "date", label: "Дата, конец дня" },
-                { value: "datetime", label: `Дата и время (${timeZone})` },
-              ]}
+      <div
+        data-testid="records-toolbar"
+        className="flex flex-wrap items-end justify-between gap-3"
+      >
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+            Поиск
+            <Input
+              data-testid="record-search"
+              aria-label="Поиск"
+              placeholder="Поиск"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-40"
             />
-            {asOfMode === "date" ? (
-              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Состояние на дату
-                <DateField
-                  testId="as-of-date"
-                  value={asOfDate}
-                  onChange={setAsOfDate}
-                />
-              </label>
-            ) : (
-              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Состояние на момент ({timeZone})
-                <DateTimeField
-                  testId="as-of-dttm"
-                  timeZone={timeZone}
-                  value={asOfDttm}
-                  onChange={setAsOfDttm}
-                />
-              </label>
-            )}
-          </>
-        )}
-        <Button
-          variant="secondary"
-          data-testid="apply-filters"
-          onClick={() => {
-            setPage(1);
-            load().catch((err: Error) => setError(err.message));
-          }}
-        >
-          Применить
-        </Button>
+          </label>
+          <FieldSelect
+            testId="filter-field"
+            value={filterField}
+            onValueChange={setFilterField}
+            options={fieldOptions}
+          />
+          <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+            Значение фильтра
+            <Input
+              data-testid="filter-value"
+              aria-label="Значение фильтра"
+              placeholder="Фильтр"
+              value={filterValue}
+              onChange={(e) => setFilterValue(e.target.value)}
+              className="w-36"
+            />
+          </label>
+          {dictionary.historized && (
+            <>
+              <FieldSelect
+                testId="as-of-mode"
+                value={asOfMode}
+                onValueChange={(value) =>
+                  setAsOfMode(value as "date" | "datetime")
+                }
+                options={[
+                  { value: "date", label: "Дата, конец дня" },
+                  { value: "datetime", label: `Дата и время (${timeZone})` },
+                ]}
+              />
+              {asOfMode === "date" ? (
+                <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+                  Состояние на дату
+                  <DateField
+                    testId="as-of-date"
+                    value={asOfDate}
+                    onChange={setAsOfDate}
+                  />
+                </label>
+              ) : (
+                <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+                  Состояние на момент ({timeZone})
+                  <DateTimeField
+                    testId="as-of-dttm"
+                    timeZone={timeZone}
+                    value={asOfDttm}
+                    onChange={setAsOfDttm}
+                  />
+                </label>
+              )}
+            </>
+          )}
+          <Button
+            variant="secondary"
+            data-testid="apply-filters"
+            onClick={() => {
+              setPage(1);
+              load().catch((err: Error) => setError(err.message));
+            }}
+          >
+            Применить
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            data-testid="density-comfortable"
+            variant={density === "comfortable" ? "secondary" : "ghost"}
+            onClick={() => setDensity("comfortable")}
+          >
+            Обычно
+          </Button>
+          <Button
+            data-testid="density-compact"
+            variant={density === "compact" ? "secondary" : "ghost"}
+            onClick={() => setDensity("compact")}
+          >
+            Плотно
+          </Button>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button data-testid="columns-menu" variant="secondary">
+                Столбцы
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-56">
+              <div className="flex flex-col gap-2">
+                {tableFields.map((field) => (
+                  <label
+                    key={field.name}
+                    className="flex items-center gap-2 text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      data-testid={`column-toggle-${field.name}`}
+                      checked={
+                        field.primary_key || !hiddenColumns.includes(field.name)
+                      }
+                      disabled={field.primary_key}
+                      onChange={() =>
+                        setHiddenColumns((current) =>
+                          current.includes(field.name)
+                            ? current.filter((name) => name !== field.name)
+                            : [...current, field.name],
+                        )
+                      }
+                    />
+                    {field.description || field.name}
+                  </label>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
       </div>
       {error && (
         <div className="text-destructive" data-testid="records-error">
@@ -317,19 +424,68 @@ export function RecordsPanel({
           </Table>
         </SheetContent>
       </Sheet>
-      {(dictionary.record_count ?? total) === 0 && total === 0 && (
-        <p
-          data-testid="records-empty"
-          className="text-sm text-muted-foreground"
+      {(dictionary.record_count ?? total) === 0 &&
+        total === 0 &&
+        !filteredEmpty && (
+          <p
+            data-testid="records-empty"
+            className="text-sm text-muted-foreground"
+          >
+            В справочнике пока нет записей.
+          </p>
+        )}
+      {filteredEmpty && (
+        <div
+          data-testid="records-no-match"
+          className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
         >
-          В справочнике пока нет записей.
-        </p>
+          <p>Записи не найдены. Измените поиск или фильтр.</p>
+          <Button
+            data-testid="reset-search"
+            variant="secondary"
+            onClick={resetSearch}
+          >
+            Сбросить поиск
+          </Button>
+        </div>
       )}
-      <Table data-testid="records-table">
+      <Table data-testid="records-table" data-density={density}>
         <TableHeader>
           <TableRow>
             {visibleFields.map((field) => (
-              <TableHead key={field.name}>{field.name}</TableHead>
+              <TableHead
+                key={field.name}
+                className={cellPad}
+                aria-sort={
+                  sortBy === field.name
+                    ? sortDir === "asc"
+                      ? "ascending"
+                      : "descending"
+                    : "none"
+                }
+              >
+                <button
+                  type="button"
+                  data-testid={`sort-${field.name}`}
+                  title={field.name}
+                  className="text-left"
+                  onClick={() => sortByColumn(field.name)}
+                >
+                  <span className="block">
+                    {field.description || field.name}
+                    {sortBy === field.name
+                      ? sortDir === "asc"
+                        ? " ↑"
+                        : " ↓"
+                      : ""}
+                  </span>
+                  {field.description ? (
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      {field.name}
+                    </span>
+                  ) : null}
+                </button>
+              </TableHead>
             ))}
             <TableHead></TableHead>
           </TableRow>
@@ -338,11 +494,11 @@ export function RecordsPanel({
           {rows.map((row, index) => (
             <TableRow key={index}>
               {visibleFields.map((field) => (
-                <TableCell key={field.name}>
+                <TableCell key={field.name} className={cellPad}>
                   {displayValue(field, row[field.name])}
                 </TableCell>
               ))}
-              <TableCell>
+              <TableCell className={cellPad}>
                 <div className="flex gap-2">
                   {dictionary.historized && (
                     <Button

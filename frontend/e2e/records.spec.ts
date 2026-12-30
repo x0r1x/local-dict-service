@@ -28,12 +28,18 @@ test("поиск, фильтр, сортировка и пустой резул�
   await expect(page.getByTestId("records-table")).toContainText("Казахстан");
 
   await page.getByTestId("filter-value").fill("");
-  await chooseOption(page, "sort-by", "code");
-  await chooseOption(page, "sort-dir", "desc");
+  await page.getByTestId("apply-filters").click();
+  await page.getByTestId("sort-code").click();
+  await expect(
+    page.locator("th", { has: page.getByTestId("sort-code") }),
+  ).toHaveAttribute("aria-sort", "descending");
   await expect(
     page.getByTestId("records-table").locator("tbody tr").first(),
   ).toContainText("RU");
-  await chooseOption(page, "sort-dir", "asc");
+  await page.getByTestId("sort-code").click();
+  await expect(
+    page.locator("th", { has: page.getByTestId("sort-code") }),
+  ).toHaveAttribute("aria-sort", "ascending");
   await expect(
     page.getByTestId("records-table").locator("tbody tr").first(),
   ).toContainText("AM");

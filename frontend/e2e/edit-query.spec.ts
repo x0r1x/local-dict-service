@@ -155,8 +155,7 @@ test("фильтр без совпадений, пустые значения и
 
   await page.getByTestId("filter-value").fill("");
   await page.getByTestId("apply-filters").click();
-  await chooseOption(page, "sort-by", "qty");
-  await chooseOption(page, "sort-dir", "asc");
+  await page.getByTestId("sort-qty").click();
   await expect(
     page.getByTestId("records-table").locator("tbody tr").first(),
   ).toContainText("Россия");
@@ -164,12 +163,12 @@ test("фильтр без совпадений, пустые значения и
     page.getByTestId("records-table").locator("tbody tr").nth(1),
   ).toContainText("Армения");
 
-  await chooseOption(page, "sort-by", "released");
+  await page.getByTestId("sort-released").click();
   await expect(
     page.getByTestId("records-table").locator("tbody tr").first(),
   ).toContainText("Армения");
 
-  await chooseOption(page, "sort-by", "name");
+  await page.getByTestId("sort-name").click();
   await expect(
     page.getByTestId("records-table").locator("tbody tr").first(),
   ).toContainText("Армения");

@@ -1,6 +1,6 @@
 import json
 from datetime import date, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 
@@ -31,13 +31,23 @@ from dict_service.domain.scd.scd2.strategy import require_zoned_moment
 router = APIRouter(prefix="/api/v1")
 
 
-def _require_match(service: DictionaryService, principal: Principal, name: str, if_match: str | None) -> int:
+def _dictionary_etag(item: Dictionary) -> str:
+    if item.current_snapshot_id is None:
+        return "0"
+    return str(item.current_snapshot_id)
+
+
+def _require_match(
+    service: DictionaryService, principal: Principal, name: str, if_match: str | None
+) -> int | Literal["absent"]:
     if not if_match:
         raise PreconditionRequiredError("Требуется заголовок If-Match с ETag текущего снимка")
     current = service.get_dictionary(principal, name)
     expected = if_match.strip().strip('"')
-    if current.current_snapshot_id is None or expected != str(current.current_snapshot_id):
+    if expected != _dictionary_etag(current):
         raise PreconditionError()
+    if current.current_snapshot_id is None:
+        return "absent"
     return current.current_snapshot_id
 
 
@@ -167,8 +177,7 @@ def get_dictionary(
     response: Response,
 ) -> DictionaryOut:
     item = service.get_dictionary(principal, name)
-    if item.current_snapshot_id is not None:
-        response.headers["ETag"] = f'"{item.current_snapshot_id}"'
+    response.headers["ETag"] = f'"{_dictionary_etag(item)}"'
     return _dict_out(item)
 
 
@@ -202,8 +211,7 @@ def update_schema(
         comment=payload.comment,
         expected_snapshot_id=expected,
     )
-    if updated.current_snapshot_id is not None:
-        response.headers["ETag"] = f'"{updated.current_snapshot_id}"'
+    response.headers["ETag"] = f'"{_dictionary_etag(updated)}"'
     return _dict_out(updated)
 
 

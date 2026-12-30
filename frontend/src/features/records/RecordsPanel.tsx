@@ -247,32 +247,6 @@ export function RecordsPanel({
         >
           Применить
         </Button>
-        {can(me.permissions, "dict.export") && (
-          <>
-            <Button
-              variant="secondary"
-              data-testid="export-csv"
-              onClick={() =>
-                api
-                  .exportRecords(dictionary.name, "csv")
-                  .catch((err: Error) => setError(err.message))
-              }
-            >
-              CSV
-            </Button>
-            <Button
-              variant="secondary"
-              data-testid="export-xlsx"
-              onClick={() =>
-                api
-                  .exportRecords(dictionary.name, "xlsx")
-                  .catch((err: Error) => setError(err.message))
-              }
-            >
-              Excel
-            </Button>
-          </>
-        )}
       </div>
       {error && (
         <div className="text-destructive" data-testid="records-error">
@@ -343,6 +317,14 @@ export function RecordsPanel({
           </Table>
         </SheetContent>
       </Sheet>
+      {(dictionary.record_count ?? total) === 0 && total === 0 && (
+        <p
+          data-testid="records-empty"
+          className="text-sm text-muted-foreground"
+        >
+          В справочнике пока нет записей.
+        </p>
+      )}
       <Table data-testid="records-table">
         <TableHeader>
           <TableRow>
@@ -451,14 +433,6 @@ export function RecordsPanel({
           data-testid="record-form"
         >
           <strong>Запись</strong>
-          {!canWrite && (
-            <div
-              className="text-muted-foreground"
-              data-testid="viewer-readonly"
-            >
-              Роль viewer может только просматривать записи.
-            </div>
-          )}
           <div className="grid gap-3 md:grid-cols-2">
             {businessFields.map((field) => (
               <label

@@ -6,6 +6,7 @@ from dict_service.application.ports import (
     FileExporter,
     FileImporter,
     QueryEngine,
+    SnapshotExpectation,
     SnapshotHistory,
 )
 from dict_service.application.querying import apply_query
@@ -109,7 +110,7 @@ class DictionaryService:
         self._refresh(created.name, invalidate=True)
         return created
 
-    def delete_dictionary(self, principal: Principal, name: str, expected_snapshot_id: int | None = None) -> None:
+    def delete_dictionary(self, principal: Principal, name: str, expected_snapshot_id: SnapshotExpectation = None) -> None:
         self._ensure(principal, Permission.DICT_DELETE)
         with self._repository.exclusive_write(name, expected_snapshot_id):
             self._repository.delete_dictionary(name)
@@ -124,7 +125,7 @@ class DictionaryService:
         title: str | None,
         description: str | None,
         comment: str,
-        expected_snapshot_id: int | None = None,
+        expected_snapshot_id: SnapshotExpectation = None,
     ) -> Dictionary:
         self._ensure(principal, Permission.DICT_SCHEMA)
         with self._repository.exclusive_write(name, expected_snapshot_id):
@@ -214,7 +215,7 @@ class DictionaryService:
         name: str,
         rows: list[dict[str, Any]],
         comment: str,
-        expected_snapshot_id: int | None = None,
+        expected_snapshot_id: SnapshotExpectation = None,
     ) -> int:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
         with self._repository.exclusive_write(name, expected_snapshot_id):
@@ -245,7 +246,7 @@ class DictionaryService:
         name: str,
         payload: dict[str, Any],
         comment: str,
-        expected_snapshot_id: int | None = None,
+        expected_snapshot_id: SnapshotExpectation = None,
         effective_at: datetime | str | None = None,
     ) -> dict[str, Any]:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
@@ -273,7 +274,7 @@ class DictionaryService:
         key: dict[str, Any],
         payload: dict[str, Any],
         comment: str,
-        expected_snapshot_id: int | None = None,
+        expected_snapshot_id: SnapshotExpectation = None,
         effective_at: datetime | str | None = None,
     ) -> dict[str, Any]:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
@@ -322,7 +323,7 @@ class DictionaryService:
         name: str,
         key: dict[str, Any],
         comment: str,
-        expected_snapshot_id: int | None = None,
+        expected_snapshot_id: SnapshotExpectation = None,
         effective_at: datetime | str | None = None,
     ) -> None:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
@@ -397,7 +398,7 @@ class DictionaryService:
         mapping: dict[str, str],
         mode: str,
         comment: str,
-        expected_snapshot_id: int | None = None,
+        expected_snapshot_id: SnapshotExpectation = None,
         effective_at: datetime | str | None = None,
     ) -> ImportValidation:
         validation = self.validate_import(principal, name, filename, content, mapping, mode)
@@ -444,7 +445,7 @@ class DictionaryService:
         name: str,
         snapshot_id: int,
         comment: str,
-        expected_snapshot_id: int | None = None,
+        expected_snapshot_id: SnapshotExpectation = None,
     ) -> SnapshotInfo:
         self._ensure(principal, Permission.DICT_ROLLBACK)
         with self._repository.exclusive_write(name, expected_snapshot_id):
@@ -474,7 +475,7 @@ class DictionaryService:
                 return strategy_for(dictionary, self._business_timezone).history_by_day(dictionary, rows)
         return rows
 
-    def purge_record(self, principal: Principal, name: str, key: dict[str, Any], expected_snapshot_id: int | None = None) -> None:
+    def purge_record(self, principal: Principal, name: str, key: dict[str, Any], expected_snapshot_id: SnapshotExpectation = None) -> None:
         self._ensure(principal, Permission.DICT_DELETE)
         with self._repository.exclusive_write(name, expected_snapshot_id):
             dictionary = self._repository.get_dictionary(name)

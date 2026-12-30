@@ -1,6 +1,6 @@
 from contextlib import AbstractContextManager
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from dict_service.domain.models import (
     Dictionary,
@@ -11,9 +11,13 @@ from dict_service.domain.models import (
     SnapshotInfo,
 )
 
+SnapshotExpectation = int | Literal["absent"] | None
+
 
 class DictionaryRepository(Protocol):
-    def exclusive_write(self, name: str, expected_snapshot_id: int | None) -> AbstractContextManager[None]: ...
+    def exclusive_write(
+        self, name: str, expected_snapshot_id: SnapshotExpectation
+    ) -> AbstractContextManager[None]: ...
 
     def list_dictionaries(self) -> list[Dictionary]: ...
 

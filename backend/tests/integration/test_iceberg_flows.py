@@ -140,3 +140,83 @@ def test_unique_metadata_delete_filter_schema_and_rollback(service: DictionarySe
     service.delete_dictionary(ADMIN, name)
     with pytest.raises(NotFoundError):
         service.get_dictionary(ADMIN, name)
+
+
+def _prefix_keys(name: str) -> list[str]:
+    import boto3
+    from botocore.client import Config
+
+    settings = Settings(
+        hive_uri=os.getenv("HIVE_URI", "thrift://localhost:9083"),
+        s3_endpoint=os.getenv("S3_ENDPOINT", "http://localhost:9000"),
+        seed_demo=False,
+    )
+    client = boto3.client(
+        "s3",
+        endpoint_url=settings.s3_endpoint,
+        aws_access_key_id=settings.s3_access_key,
+        aws_secret_access_key=settings.s3_secret_key,
+        region_name=settings.s3_region,
+        config=Config(s3={"addressing_style": "path"}),
+    )
+    keys: list[str] = []
+    paginator = client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix=f"{settings.dict_namespace}/{name}/"):
+        keys.extend(item["Key"] for item in page.get("Contents", []))
+    return keys
+
+
+def test_snapshotless_table_is_listed_and_purged(service: DictionaryService) -> None:
+    name = "it_nosnap"
+    _drop(service, name)
+    store = service._repository
+    store._catalog.create_table(
+        store._ident(name),
+        schema=store._schema(
+            [
+                FieldSchema("code", FieldType.STRING, required=True, primary_key=True),
+                FieldSchema("name", FieldType.STRING, required=True),
+            ]
+        ),
+        location=f"{store._settings.warehouse_uri.rstrip('/')}/{store._settings.dict_namespace}/{name}",
+        properties={"dict.title": "Без снимка", "format-version": "2"},
+    )
+    listed = service.list_dictionaries(ADMIN)
+    assert any(item.name == name and item.current_snapshot_id is None for item in listed)
+    current = service.get_dictionary(ADMIN, name)
+    assert current.current_snapshot_id is None
+    assert current.record_count == 0
+    assert _prefix_keys(name)
+
+    from fastapi.testclient import TestClient
+
+    from dict_service.infrastructure.keycloak import FakeTokenValidator
+    from dict_service.main import create_app
+
+    client = TestClient(
+        create_app(
+            dictionary_service=service,
+            identity_provider=FakeTokenValidator(
+                {"admin-token": {"preferred_username": "admin", "realm_access": {"roles": ["admin"]}}}
+            ),
+        )
+    )
+    headers = {"Authorization": "Bearer admin-token"}
+    fetched = client.get(f"/api/v1/dictionaries/{name}", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.headers["etag"] == '"0"'
+    assert client.delete(f"/api/v1/dictionaries/{name}", headers=headers).status_code == 428
+    assert (
+        client.delete(
+            f"/api/v1/dictionaries/{name}", headers={**headers, "If-Match": '"9"'}
+        ).status_code
+        == 412
+    )
+    deleted = client.delete(
+        f"/api/v1/dictionaries/{name}", headers={**headers, "If-Match": '"0"'}
+    )
+    assert deleted.status_code == 204
+    assert client.get(f"/api/v1/dictionaries/{name}", headers=headers).status_code == 404
+    listed_after = client.get("/api/v1/dictionaries", headers=headers)
+    assert all(item["name"] != name for item in listed_after.json())
+    assert _prefix_keys(name) == []

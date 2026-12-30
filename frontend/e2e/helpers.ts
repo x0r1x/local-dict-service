@@ -27,13 +27,55 @@ export async function confirmAction(page: Page, accept: boolean) {
   await page.getByTestId(accept ? "confirm-accept" : "confirm-cancel").click();
 }
 
+export async function openCatalog(page: Page) {
+  const search = page.getByTestId("catalog-search");
+  if (!(await search.isVisible())) {
+    await page.getByTestId("catalog-menu").click();
+  }
+  await expect(search).toBeVisible();
+}
+
 export async function openDictionary(page: Page, name: string) {
+  await openCatalog(page);
   await page.getByTestId(`dict-link-${name}`).click();
   await expect(page.getByTestId("records-table")).toBeVisible();
 }
 
 export function uniqueName(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000)}`;
+}
+
+export function createSnapshotlessDictionary(name: string) {
+  const script = `
+from dict_service.config import Settings
+from dict_service.domain.models import FieldSchema, FieldType
+from dict_service.infrastructure.iceberg import IcebergDictionaryStore
+
+settings = Settings(seed_demo=False)
+store = IcebergDictionaryStore(settings)
+ident = store._ident(${JSON.stringify(name)})
+try:
+    store._catalog.drop_table(ident)
+except Exception:
+    pass
+store._catalog.create_table(
+    ident,
+    schema=store._schema([
+        FieldSchema("code", FieldType.STRING, required=True, primary_key=True),
+        FieldSchema("name", FieldType.STRING, required=True),
+    ]),
+    location=f"{settings.warehouse_uri.rstrip('/')}/{settings.dict_namespace}/${name}",
+    properties={"dict.title": "Без снимка", "format-version": "2"},
+)
+`;
+  execFileSync("uv", ["run", "python", "-c", script], {
+    cwd: path.resolve("..", "backend"),
+    env: {
+      ...process.env,
+      HIVE_URI: process.env.HIVE_URI || "thrift://localhost:9083",
+      S3_ENDPOINT: process.env.S3_ENDPOINT || "http://localhost:9000",
+    },
+  });
 }
 
 export async function createDictionary(
@@ -45,6 +87,7 @@ export async function createDictionary(
     fields?: "basic" | "typed";
   },
 ) {
+  await openCatalog(page);
   await page.getByTestId("create-dictionary").click();
   await page.getByTestId("dict-name").fill(options.name);
   await page.getByTestId("dict-title").fill(options.name);
@@ -70,6 +113,7 @@ export async function createDictionary(
     await chooseOption(page, "schema-type-4", "date");
   }
   await page.getByTestId("create-submit").click();
+  await openCatalog(page);
   const link = page.getByTestId(`dict-link-${options.name}`);
   await expect(link).toBeVisible();
   await link.scrollIntoViewIfNeeded();

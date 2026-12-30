@@ -30,6 +30,7 @@ export function CatalogNav({
 
   return (
     <aside
+      id="catalog-nav"
       data-testid="catalog-nav"
       className="flex h-full min-h-0 w-full flex-col gap-3 overflow-y-auto border-r border-border bg-sidebar p-4 text-sidebar-foreground md:w-[288px]"
     >
@@ -69,6 +70,8 @@ export function CatalogNav({
                   key={`fav-${item.name}`}
                   href={`#${item.name}`}
                   data-testid={`favorite-link-${item.name}`}
+                  aria-current={selected === item.name ? "page" : undefined}
+                  title={item.title || item.name}
                   className={`block rounded-xl px-3 py-2 text-inherit no-underline ${selected === item.name ? "bg-sidebar-accent" : "hover:bg-sidebar-accent"}`}
                   onClick={(event) => {
                     event.preventDefault();
@@ -128,8 +131,13 @@ function CatalogItem({
           onSelect(item.name);
         }}
       >
-        <div className="truncate">{item.title || item.name}</div>
-        <div className="truncate text-sm text-muted-foreground">
+        <div className="truncate" title={item.title || item.name}>
+          {item.title || item.name}
+        </div>
+        <div
+          className="truncate text-sm text-muted-foreground"
+          title={`${item.name} · ${item.record_count ?? 0}`}
+        >
           {item.name} · {item.record_count ?? 0}
         </div>
       </a>

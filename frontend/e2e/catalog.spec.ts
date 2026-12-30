@@ -61,6 +61,43 @@ test("узкий экран открывает каталог кнопкой м�
   await expect(page.getByTestId("records-table")).toContainText("RUB");
 });
 
+test("меню каталога закрывается по Escape и возвращает фокус", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  const menu = page.getByTestId("catalog-menu");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(menu).toHaveAttribute("aria-controls", "catalog-nav");
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("catalog-nav")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("catalog-nav")).toBeHidden();
+  await expect(menu).toBeFocused();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+});
+
+test("открытый каталог на узком экране проходит axe в обеих темах", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  await page.getByTestId("catalog-menu").click();
+  await expect(page.getByTestId("catalog-nav")).toBeVisible();
+  await expectNoCriticalAxe(page);
+  await page.getByTestId("theme-dark").click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect
+    .poll(async () =>
+      page
+        .getByTestId("create-dictionary")
+        .evaluate((node) => getComputedStyle(node).backgroundColor),
+    )
+    .toBe("rgb(30, 159, 233)");
+  await expectNoCriticalAxe(page);
+});
+
 test("каталог проходит axe в обеих темах", async ({ page }) => {
   await login(page, "admin", "admin");
   await page.getByTestId("catalog-search").fill("Товар");

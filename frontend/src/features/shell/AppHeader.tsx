@@ -16,12 +16,14 @@ export function AppHeader({
   onTheme,
   onLogout,
   onHome,
+  catalogOpen,
   onMenu,
 }: {
   me: Me;
   theme: string;
   environment: string;
   crumb: string;
+  catalogOpen: boolean;
   onTheme: (theme: "ops" | "dark") => void;
   onLogout: () => void;
   onHome: () => void;
@@ -39,7 +41,9 @@ export function AppHeader({
       <Button
         data-testid="catalog-menu"
         variant="secondary"
-        className="bg-[#064e78] text-header-foreground hover:bg-[#053e60] md:hidden"
+        className="bg-header-control text-header-foreground hover:bg-header-control-hover md:hidden"
+        aria-expanded={catalogOpen}
+        aria-controls="catalog-nav"
         onClick={onMenu}
       >
         Меню

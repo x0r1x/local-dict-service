@@ -28,7 +28,9 @@ export function WorkspacePage({
   const [error, setError] = useState("");
   const [refreshedAt, setRefreshedAt] = useState("");
   const [catalogQuery, setCatalogQuery] = useState("");
-  const [favorites, setFavorites] = useState<string[]>(() => readFavorites());
+  const [favorites, setFavorites] = useState<string[]>(() =>
+    readFavorites(me.username),
+  );
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     const saved = localStorage.getItem("dict-theme");
@@ -51,6 +53,19 @@ export function WorkspacePage({
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
+
+  useEffect(() => {
+    if (!catalogOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setCatalogOpen(false);
+      document
+        .querySelector<HTMLElement>('[data-testid="catalog-menu"]')
+        ?.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [catalogOpen]);
 
   const current = useMemo(
     () => items.find((item) => item.name === selected) || null,
@@ -81,6 +96,7 @@ export function WorkspacePage({
         onHome={() => {
           setCreating(false);
         }}
+        catalogOpen={catalogOpen}
         onMenu={() => setCatalogOpen((open) => !open)}
       />
       <div className="relative grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[288px_1fr]">
@@ -102,7 +118,7 @@ export function WorkspacePage({
             onFavorite={(name) => {
               setFavorites((current) => {
                 const next = toggleFavorite(current, name);
-                writeFavorites(next);
+                writeFavorites(me.username, next);
                 return next;
               });
             }}

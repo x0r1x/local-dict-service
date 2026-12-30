@@ -1,6 +1,8 @@
 import type { Dictionary } from "../api/types";
 
-const FAVORITES_KEY = "dict-favorites";
+function favoritesKey(username: string) {
+  return `dict-favorites:${username}`;
+}
 
 export function filterDictionaries(items: Dictionary[], query: string) {
   const needle = query.trim().toLowerCase();
@@ -10,9 +12,9 @@ export function filterDictionaries(items: Dictionary[], query: string) {
   );
 }
 
-export function readFavorites(): string[] {
+export function readFavorites(username: string): string[] {
   try {
-    const raw = localStorage.getItem(FAVORITES_KEY);
+    const raw = localStorage.getItem(favoritesKey(username));
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(parsed)
       ? parsed.filter((item): item is string => typeof item === "string")
@@ -22,8 +24,8 @@ export function readFavorites(): string[] {
   }
 }
 
-export function writeFavorites(names: string[]) {
-  localStorage.setItem(FAVORITES_KEY, JSON.stringify(names));
+export function writeFavorites(username: string, names: string[]) {
+  localStorage.setItem(favoritesKey(username), JSON.stringify(names));
 }
 
 export function toggleFavorite(names: string[], name: string) {

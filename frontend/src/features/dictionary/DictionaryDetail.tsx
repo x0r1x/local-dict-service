@@ -6,11 +6,11 @@ import { RecordsPanel } from "../records/RecordsPanel";
 import { SchemaEditor } from "../schema/SchemaEditor";
 import { ImportPanel } from "../import/ImportPanel";
 import { HistoryPanel } from "../history/HistoryPanel";
-import { Badge } from "../../shared/ui/badge";
 import { Button } from "../../shared/ui/button";
 import { Card, CardContent } from "../../shared/ui/card";
 import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../shared/ui/tabs";
+import { DictionaryHeader } from "./DictionaryHeader";
 
 export function DictionaryDetail({
   dictionary,
@@ -35,30 +35,42 @@ export function DictionaryDetail({
 
   return (
     <div className="flex flex-col gap-4">
-      <Card>
-        <CardContent className="flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-2">
-            <h2 className="text-2xl font-semibold tracking-tight">
-              {dictionary.title || dictionary.name}
-            </h2>
-            <div className="text-muted-foreground">
-              {dictionary.description || dictionary.name}
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge>{dictionary.historized ? "SCD2" : "SCD1"}</Badge>
-              <span className="text-muted-foreground">{dictionary.name}</span>
-            </div>
-          </div>
-          <Button
-            variant="destructive"
-            disabled={!can(me.permissions, "dict.delete")}
-            data-testid="delete-dictionary"
-            onClick={() => setConfirmDelete(true)}
-          >
-            Удалить таблицу
-          </Button>
-        </CardContent>
-      </Card>
+      <DictionaryHeader
+        dictionary={dictionary}
+        me={me}
+        onHistory={() => setTab("history")}
+        onImport={() => setTab("import")}
+        onExport={(format) => {
+          api
+            .exportRecords(dictionary.name, format)
+            .catch((err: Error) => setError(err.message));
+        }}
+        onAdd={() => {
+          setTab("records");
+          const first = dictionary.fields.find((field) => !field.system);
+          requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLElement>(
+                `[data-testid="field-${first?.name || "code"}"]`,
+              )
+              ?.focus();
+          });
+        }}
+        onDelete={() => setConfirmDelete(true)}
+      />
+      {!can(me.permissions, "dict.write_records") && (
+        <p
+          data-testid="viewer-readonly"
+          className="text-sm text-muted-foreground"
+        >
+          Просмотр, поиск и выгрузка доступны. Изменение записей недоступно.
+        </p>
+      )}
+      {error && (
+        <div className="text-destructive" data-testid="page-error">
+          {error}
+        </div>
+      )}
       <Tabs
         value={tab}
         onValueChange={(value) => {

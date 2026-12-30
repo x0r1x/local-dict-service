@@ -20,7 +20,7 @@ test("user может менять записи и импорт, но не со�
   await login(page, users.user.username, users.user.password);
   await expect(page.getByTestId("create-dictionary")).toBeDisabled();
   await openDictionary(page, "products");
-  await expect(page.getByTestId("delete-dictionary")).toBeDisabled();
+  await expect(page.getByTestId("delete-dictionary")).toHaveCount(0);
   await expect(page.getByTestId("tab-import")).toBeEnabled();
   await expect(page.getByTestId("record-insert")).toBeEnabled();
   await page.getByTestId("tab-schema").click();
@@ -33,7 +33,7 @@ test("viewer видит отключённые действия записи", a
   await login(page, users.viewer.username, users.viewer.password);
   await expect(page.getByTestId("create-dictionary")).toBeDisabled();
   await openDictionary(page, "products");
-  await expect(page.getByTestId("delete-dictionary")).toBeDisabled();
+  await expect(page.getByTestId("delete-dictionary")).toHaveCount(0);
   await expect(page.getByTestId("tab-import")).toBeDisabled();
   await expect(page.getByTestId("record-edit").first()).toBeDisabled();
   await expect(page.getByTestId("record-delete").first()).toBeDisabled();

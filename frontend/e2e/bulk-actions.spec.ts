@@ -10,10 +10,12 @@ import {
   openCreatePanel,
   openDictionary,
   uniqueName,
+  waitForSettledUi,
   writeTemp,
 } from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
+  await waitForSettledUi(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();

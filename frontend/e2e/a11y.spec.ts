@@ -1,6 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./fixtures";
-import { clickRowAction, login, openDictionary } from "./helpers";
+import {
+  clickRowAction,
+  login,
+  openDictionary,
+  waitForSettledUi,
+} from "./helpers";
 
 async function contrastOf(page: Page, selector: string) {
   return page
@@ -53,6 +58,7 @@ async function expectReadable(page: Page) {
 }
 
 async function expectNoCriticalAxe(page: Page) {
+  await waitForSettledUi(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();

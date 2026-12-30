@@ -10,6 +10,18 @@ export const users = {
   viewer: { username: "viewer", password: "viewer", role: "viewer" },
 } as const;
 
+export async function waitForSettledUi(page: Page) {
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (animation) =>
+          animation.playState !== "running" &&
+          animation.playState !== "pending",
+      ),
+  );
+}
+
 export async function login(page: Page, username: string, password: string) {
   await page.goto("/");
   await page.locator("#username").fill(username);

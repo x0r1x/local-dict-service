@@ -136,17 +136,24 @@ export function RecordsPanel({
     label: field.name,
   }));
 
-  async function load() {
+  async function load(overrides?: {
+    search?: string;
+    filterValue?: string;
+    page?: number;
+  }) {
+    const nextSearch = overrides?.search ?? search;
+    const nextFilter = overrides?.filterValue ?? filterValue;
+    const nextPage = overrides?.page ?? page;
     const params = new URLSearchParams({
-      page: String(page),
+      page: String(nextPage),
       page_size: String(pageSize),
       sort_dir: sortDir,
     });
-    if (search) params.set("search", search);
+    if (nextSearch) params.set("search", nextSearch);
     if (sortBy) params.set("sort_by", sortBy);
-    if (filterField && filterValue) {
+    if (filterField && nextFilter) {
       params.set("filter_field", filterField);
-      params.set("filter_value", filterValue);
+      params.set("filter_value", nextFilter);
     }
     if (snapshotId) params.set("snapshot_id", String(snapshotId));
     if (asOfMode === "date" && asOfDate) params.set("as_of_date", asOfDate);
@@ -207,20 +214,9 @@ export function RecordsPanel({
     setSearch("");
     setFilterValue("");
     setPage(1);
-    const params = new URLSearchParams({
-      page: "1",
-      page_size: String(pageSize),
-      sort_dir: sortDir,
-    });
-    if (sortBy) params.set("sort_by", sortBy);
-    if (snapshotId) params.set("snapshot_id", String(snapshotId));
-    api
-      .listRecords(dictionary.name, params)
-      .then((data) => {
-        setRows(data.items);
-        setTotal(data.total);
-      })
-      .catch((err: Error) => setError(err.message));
+    load({ search: "", filterValue: "", page: 1 }).catch((err: Error) =>
+      setError(err.message),
+    );
   }
 
   return (
@@ -308,6 +304,7 @@ export function RecordsPanel({
           <Button
             data-testid="density-comfortable"
             variant={density === "comfortable" ? "secondary" : "ghost"}
+            aria-pressed={density === "comfortable"}
             onClick={() => setDensity("comfortable")}
           >
             Обычно
@@ -315,6 +312,7 @@ export function RecordsPanel({
           <Button
             data-testid="density-compact"
             variant={density === "compact" ? "secondary" : "ghost"}
+            aria-pressed={density === "compact"}
             onClick={() => setDensity("compact")}
           >
             Плотно

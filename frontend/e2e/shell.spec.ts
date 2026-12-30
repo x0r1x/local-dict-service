@@ -109,6 +109,7 @@ test("каркас проходит axe в обеих темах и на узк�
   await expect(page.getByTestId("environment-badge")).toBeVisible();
   await expect(page.getByTestId("app-footer")).toBeVisible();
   await expect(page.getByTestId("records-table")).toBeVisible();
+  await expect(page.getByTestId("catalog-menu")).toBeVisible();
 });
 
 test("конфиг без полей каркаса не показывает пустую метку стенда", async ({

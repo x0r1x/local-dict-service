@@ -27,7 +27,16 @@ export async function confirmAction(page: Page, accept: boolean) {
   await page.getByTestId(accept ? "confirm-accept" : "confirm-cancel").click();
 }
 
+export async function openCatalog(page: Page) {
+  const search = page.getByTestId("catalog-search");
+  if (!(await search.isVisible())) {
+    await page.getByTestId("catalog-menu").click();
+  }
+  await expect(search).toBeVisible();
+}
+
 export async function openDictionary(page: Page, name: string) {
+  await openCatalog(page);
   await page.getByTestId(`dict-link-${name}`).click();
   await expect(page.getByTestId("records-table")).toBeVisible();
 }
@@ -45,6 +54,7 @@ export async function createDictionary(
     fields?: "basic" | "typed";
   },
 ) {
+  await openCatalog(page);
   await page.getByTestId("create-dictionary").click();
   await page.getByTestId("dict-name").fill(options.name);
   await page.getByTestId("dict-title").fill(options.name);
@@ -70,6 +80,7 @@ export async function createDictionary(
     await chooseOption(page, "schema-type-4", "date");
   }
   await page.getByTestId("create-submit").click();
+  await openCatalog(page);
   const link = page.getByTestId(`dict-link-${options.name}`);
   await expect(link).toBeVisible();
   await link.scrollIntoViewIfNeeded();

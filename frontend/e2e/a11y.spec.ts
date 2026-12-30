@@ -111,7 +111,8 @@ test("диалоги закрываются по Escape и удерживают 
 test("узкий экран показывает список и таблицу", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, "admin", "admin");
-  await expect(page.getByTestId("dict-link-countries")).toBeVisible();
+  await expect(page.getByTestId("catalog-menu")).toBeVisible();
+  await expect(page.getByTestId("dict-link-countries")).toBeHidden();
   await openDictionary(page, "countries");
   await expect(page.getByTestId("records-table")).toBeVisible();
   await expect(page.getByTestId("record-search")).toBeVisible();

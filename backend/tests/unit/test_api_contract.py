@@ -1,14 +1,15 @@
 from fastapi.testclient import TestClient
 
 from dict_service.application.services import DictionaryService
+from dict_service.domain.models import Dictionary, FieldSchema, FieldType
 from dict_service.infrastructure.files import TabularFileAdapter
 from dict_service.infrastructure.keycloak import FakeTokenValidator
 from dict_service.infrastructure.memory import InMemoryDictionaryStore, NoOpQueryEngine
 from dict_service.main import create_app
 
 
-def make_client() -> TestClient:
-    store = InMemoryDictionaryStore()
+def make_client(store: InMemoryDictionaryStore | None = None) -> TestClient:
+    store = store or InMemoryDictionaryStore()
     files = TabularFileAdapter()
     service = DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
     validator = FakeTokenValidator(
@@ -84,6 +85,37 @@ def test_service_account_can_write_records() -> None:
         headers={"Authorization": "Bearer etl-token"},
     )
     assert page.json()["total"] == 1
+
+
+def test_snapshotless_dictionary_is_listed_and_deleted() -> None:
+    store = InMemoryDictionaryStore()
+    store.tables["blank"] = Dictionary(
+        name="blank",
+        title="Пустой",
+        description="",
+        fields=[FieldSchema("code", FieldType.STRING, required=True, primary_key=True, field_id=1)],
+        current_snapshot_id=None,
+        record_count=0,
+    )
+    store.rows["blank"] = []
+    client = make_client(store)
+    headers = {"Authorization": "Bearer admin-token"}
+    listed = client.get("/api/v1/dictionaries", headers=headers)
+    assert listed.status_code == 200
+    assert any(item["name"] == "blank" for item in listed.json())
+    fetched = client.get("/api/v1/dictionaries/blank", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.json()["current_snapshot_id"] is None
+    assert fetched.headers["etag"] == '"0"'
+    missing = client.delete("/api/v1/dictionaries/blank", headers=headers)
+    assert missing.status_code == 428
+    stale = client.delete("/api/v1/dictionaries/blank", headers={**headers, "If-Match": '"9"'})
+    assert stale.status_code == 412
+    deleted = client.delete("/api/v1/dictionaries/blank", headers={**headers, "If-Match": '"0"'})
+    assert deleted.status_code == 204
+    assert client.get("/api/v1/dictionaries/blank", headers=headers).status_code == 404
+    listed_after = client.get("/api/v1/dictionaries", headers=headers)
+    assert all(item["name"] != "blank" for item in listed_after.json())
 
 
 def test_schema_if_match_conflict() -> None:

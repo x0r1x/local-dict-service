@@ -4,8 +4,15 @@ import { login, users } from "./helpers";
 test("вход администратора, пользователя и наблюдателя", async ({ page }) => {
   for (const account of [users.admin, users.user, users.viewer]) {
     await login(page, account.username, account.password);
+    await page.getByTestId("user-menu").click();
     await expect(page.getByTestId("current-user")).toHaveText(account.username);
-    await expect(page.getByTestId("current-role")).toHaveText(account.role);
+    await expect(page.getByTestId("current-role")).toHaveText(
+      account.role === "admin"
+        ? "Администратор"
+        : account.role === "user"
+          ? "Редактор"
+          : "Наблюдатель",
+    );
     await page.getByTestId("logout").click();
     await expect(page.locator("#username")).toBeVisible();
   }
@@ -22,6 +29,7 @@ test("неверный пароль остаётся на форме Keycloak", 
 
 test("выход завершает сессию, повторный вход нужен снова", async ({ page }) => {
   await login(page, "admin", "admin");
+  await page.getByTestId("user-menu").click();
   await page.getByTestId("logout").click();
   await expect(page.locator("#username")).toBeVisible();
   await page.goto("/");

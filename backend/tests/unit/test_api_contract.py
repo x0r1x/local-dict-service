@@ -34,6 +34,17 @@ def test_openapi_and_docs_are_published() -> None:
     assert client.get("/api/v1/redoc").status_code == 200
 
 
+def test_public_config_exposes_shell_status() -> None:
+    client = make_client()
+    response = client.get("/api/v1/config")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["business_timezone"] == "Europe/Moscow"
+    assert body["environment"] == "stand"
+    assert body["version"] == "1.0.0"
+    assert body["build"] == "local"
+
+
 def test_problem_json_on_unauthorized() -> None:
     client = make_client()
     response = client.get("/api/v1/dictionaries")

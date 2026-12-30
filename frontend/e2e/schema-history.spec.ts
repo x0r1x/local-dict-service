@@ -5,6 +5,7 @@ import {
   createDictionary,
   login,
   openCreatePanel,
+  openDictionary,
   uniqueName,
 } from "./helpers";
 
@@ -76,6 +77,56 @@ test("сохранение схемы SCD2 не теряет колонки ин
   await expect(
     page.getByRole("columnheader", { name: "valid_to_dttm" }),
   ).toBeVisible();
+});
+
+test("сохранение схемы SCD2 с своими колонками интервала добавляет поле", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_scd2edge");
+  await createDictionary(page, { name, historized: true, custom: true });
+  await page.getByTestId("tab-schema").click();
+  await expect(page.getByTestId("schema-interval-from")).toHaveText("start_at");
+  await expect(page.getByTestId("schema-interval-to")).toHaveText("end_at");
+  await page.getByTestId("schema-add-field").click();
+  await page.getByTestId("schema-name-2").fill("note");
+  await page.getByTestId("save-schema").click();
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByRole("columnheader", { name: "note" })).toBeVisible();
+  await expect(
+    page.getByRole("columnheader", { name: "start_at" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("columnheader", { name: "end_at" }),
+  ).toBeVisible();
+});
+
+test("обрыв сохранения схемы SCD2 и отказ для редактора", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_scd2neg");
+  await createDictionary(page, { name, historized: true });
+  await page.getByTestId("tab-schema").click();
+  await page.getByTestId("schema-doc-1").fill("Черновик");
+  await page.route(`**/api/v1/dictionaries/${name}/schema`, (route) => {
+    if (route.request().method() === "PUT") return route.abort();
+    return route.continue();
+  });
+  await page.getByTestId("save-schema").click();
+  await expect(page.getByTestId("schema-error")).toContainText(
+    "Сервис недоступен",
+  );
+  await page.unroute(`**/api/v1/dictionaries/${name}/schema`);
+  await page.getByTestId("schema-name-1").fill("1bad");
+  await page.getByTestId("save-schema").click();
+  await expect(page.getByTestId("schema-error")).toContainText(
+    "Некорректное имя поля",
+  );
+  await page.getByTestId("user-menu").click();
+  await page.getByTestId("logout").click();
+  await login(page, "editor", "editor");
+  await openDictionary(page, name);
+  await page.getByTestId("tab-schema").click();
+  await expect(page.getByTestId("save-schema")).toHaveCount(0);
 });
 
 test("снимок не предок отклоняется, одинаковые снимки дают пустой diff", async ({

@@ -8,6 +8,7 @@ import {
   createDictionary,
   login,
   openCreatePanel,
+  openDictionary,
   uniqueName,
   writeTemp,
   writeXlsx,
@@ -165,4 +166,24 @@ test("замена SCD2 закрывает пропавшие ключи, Excel 
   const excelPath = `/tmp/${excel.suggestedFilename()}`;
   await excel.saveAs(excelPath);
   expect(readXlsx(excelPath)).toContain("'=1+1");
+});
+
+test("обрыв CSV и Excel показывает ошибку выгрузки", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await page.route("**/export?**", (route) => route.abort());
+  await page.getByTestId("export-csv").click();
+  await expect(page.getByTestId("page-error")).toContainText(
+    /Сервис недоступен|Не удалось выгрузить/,
+  );
+  await expect(page.getByTestId("records-table")).toContainText("Россия");
+  await page.getByTestId("export-xlsx").click();
+  await expect(page.getByTestId("page-error")).toContainText(
+    /Сервис недоступен|Не удалось выгрузить/,
+  );
+  await page.unroute("**/export?**");
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByTestId("export-csv").click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/countries\.csv$/);
 });

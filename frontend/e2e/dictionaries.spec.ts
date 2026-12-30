@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures";
 import {
+  chooseOption,
   confirmAction,
   createDictionary,
   createSnapshotlessDictionary,
@@ -21,6 +22,32 @@ test("создание SCD1 и SCD2 со своими колонками инт�
   await expect(page.getByText("SCD2", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("columnheader", { name: "start_at" }),
+  ).toBeVisible();
+});
+
+test("создание на границе имени, пустого заголовка и пресета start_end", async ({
+  page,
+}) => {
+  const suffix = Date.now().toString(36);
+  const name =
+    `ui_${suffix}${"a".repeat(Math.max(0, 63 - 3 - suffix.length))}`.slice(
+      0,
+      63,
+    );
+  await page.getByTestId("create-dictionary").click();
+  await page.getByTestId("dict-name").fill(name);
+  await page.getByTestId("dict-title").fill("");
+  await chooseOption(page, "dict-historized", "scd2");
+  await chooseOption(page, "validity-preset", "start_end");
+  await page.getByTestId("create-submit").click();
+  await expect(page.getByTestId(`dict-link-${name}`)).toBeVisible();
+  await openDictionary(page, name);
+  await expect(page.getByTestId("page-header")).toContainText(name);
+  await expect(
+    page.getByRole("columnheader", { name: "start_dttm" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("columnheader", { name: "end_dttm" }),
   ).toBeVisible();
 });
 

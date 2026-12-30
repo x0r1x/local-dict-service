@@ -122,3 +122,25 @@ test("будущая версия скрыта в текущем срезе и �
     "01.01.2099 03:00",
   );
 });
+
+test("обрыв истории по дням показывает ошибку в панели версий", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "products");
+  await clickRowAction(page, "record-versions");
+  await expect(page.getByTestId("record-history")).toContainText("Ставка 4");
+  await page.route("**/records/history?**", (route) => {
+    if (route.request().url().includes("granularity=day")) return route.abort();
+    return route.continue();
+  });
+  await page.getByTestId("history-by-day").click();
+  await expect(page.getByTestId("record-history")).toBeVisible();
+  await expect(page.getByTestId("record-history")).toContainText(
+    "Сервис недоступен",
+  );
+  await expect(page.getByTestId("record-history")).toContainText("Ставка 4");
+  await page.unroute("**/records/history?**");
+  await page.getByTestId("history-by-day").click();
+  await expect(page.getByTestId("record-history")).toContainText("Ставка 4");
+});

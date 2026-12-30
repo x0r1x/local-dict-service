@@ -79,6 +79,40 @@ test("пагинация на первой и последней страниц�
   await expect(page.getByTestId("page-prev")).toBeDisabled();
 });
 
+test("обрыв следующей страницы показывает ошибку и оставляет текущие записи", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_pagefail");
+  await createDictionary(page, { name, historized: false });
+  const lines = ["code,name"];
+  for (let index = 1; index <= 12; index += 1)
+    lines.push(`c${index},Name ${index}`);
+  const file = writeTemp(`${name}.csv`, lines.join("\n"));
+  await page.getByTestId("tab-import").click();
+  await page.getByTestId("import-file").setInputFiles(file);
+  await page.getByTestId("import-preview").click();
+  await page.getByTestId("import-commit").click();
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByTestId("records-table")).toContainText("c1");
+  await page.route(`**/api/v1/dictionaries/${name}/records?**`, (route) => {
+    if (route.request().url().includes("page=2")) return route.abort();
+    return route.continue();
+  });
+  await page.getByTestId("page-next").click();
+  await expect(page.getByTestId("records-error")).toContainText(
+    "Сервис недоступен",
+  );
+  await expect(page.getByTestId("records-table")).toContainText("c1");
+  await expect(page.getByTestId("page-status")).toContainText("Стр. 1");
+  await page.unroute(`**/api/v1/dictionaries/${name}/records?**`);
+  await page.reload();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await openDictionary(page, name);
+  await page.getByTestId("page-next").click();
+  await expect(page.getByTestId("page-status")).toContainText("Стр. 2 · 12");
+});
+
 test("создание записи проверяет обязательность, типы, дубли и отмену", async ({
   page,
 }) => {

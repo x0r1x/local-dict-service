@@ -1,6 +1,6 @@
 # Артефакты фичи
 
-Каталог: `docs/features/<NNN-slug>/`.
+Каталог: `docs/features/<NNN-slug>/`. Навыки ролей: [`AGENTS.md`](../../AGENTS.md) и [`docs/agents/SKILLS.md`](../agents/SKILLS.md).
 
 | Файл | Кто пишет |
 | --- | --- |

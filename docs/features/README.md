@@ -7,7 +7,7 @@
 | `spec.md` | Architect |
 | `plan.md` | Architect |
 | `test-report.md` | Tester |
-| `review.md` | Reviewer |
+| `review.md` | Reviewer возвращает текст; координатор сохраняет |
 
 ## Цикл
 

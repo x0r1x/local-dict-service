@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./fixtures";
-import { login, openDictionary } from "./helpers";
+import { clickRowAction, login, openDictionary } from "./helpers";
 
 async function contrastOf(page: Page, selector: string) {
   return page
@@ -43,9 +43,12 @@ async function expectReadable(page: Page) {
   expect(
     await contrastOf(page, '[data-testid="create-dictionary"]'),
   ).toBeGreaterThan(4.5);
+  await page.getByTestId("record-actions").first().click();
   expect(
     await contrastOf(page, '[data-testid="record-delete"]'),
   ).toBeGreaterThan(4.5);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("record-edit")).toHaveCount(0);
   expect(await contrastOf(page, ".text-muted-foreground")).toBeGreaterThan(4.5);
 }
 
@@ -87,7 +90,7 @@ test("обе темы читаемы, axe без critical и serious", async ({ 
 test("диалоги закрываются по Escape и удерживают фокус", async ({ page }) => {
   await login(page, "admin", "admin");
   await openDictionary(page, "countries");
-  await page.getByTestId("record-delete").first().click();
+  await clickRowAction(page, "record-delete");
   await expect(page.getByTestId("confirm-cancel")).toBeVisible();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
@@ -102,7 +105,7 @@ test("диалоги закрываются по Escape и удерживают 
   await expect(page.getByTestId("records-table")).toContainText("AM");
 
   await openDictionary(page, "products");
-  await page.getByTestId("record-versions").first().click();
+  await clickRowAction(page, "record-versions");
   await expect(page.getByTestId("record-history")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("record-history")).toHaveCount(0);

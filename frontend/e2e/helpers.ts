@@ -27,6 +27,24 @@ export async function confirmAction(page: Page, accept: boolean) {
   await page.getByTestId(accept ? "confirm-accept" : "confirm-cancel").click();
 }
 
+export async function clickRowAction(page: Page, testId: string, index = 0) {
+  await page.getByTestId("record-actions").nth(index).click();
+  await page.getByTestId(testId).click();
+}
+
+export async function confirmRecordDelete(
+  page: Page,
+  key: string,
+  accept: boolean,
+) {
+  if (!accept) {
+    await confirmAction(page, false);
+    return;
+  }
+  await page.getByTestId("delete-key").fill(key);
+  await confirmAction(page, true);
+}
+
 export async function openCatalog(page: Page) {
   const search = page.getByTestId("catalog-search");
   if (!(await search.isVisible())) {

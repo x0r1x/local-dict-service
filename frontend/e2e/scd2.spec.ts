@@ -1,7 +1,8 @@
 import { expect, test } from "./fixtures";
 import {
   chooseOption,
-  confirmAction,
+  clickRowAction,
+  confirmRecordDelete,
   createDictionary,
   login,
   openDictionary,
@@ -11,7 +12,7 @@ import {
 test("история версий, срез на дату и логическое удаление", async ({ page }) => {
   await login(page, "admin", "admin");
   await openDictionary(page, "products");
-  await page.getByTestId("record-versions").first().click();
+  await clickRowAction(page, "record-versions");
   await expect(page.getByTestId("record-history")).toContainText("Ставка 1");
   await expect(page.getByTestId("record-history")).toContainText("Ставка 4");
   await page.getByTestId("history-by-day").click();
@@ -38,13 +39,13 @@ test("внутридневные правки, одинаковая метка �
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("Первая");
 
-  await page.getByTestId("record-edit").click();
+  await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Вторая");
   await page.getByTestId("effective-at").fill("10.06.2024 12:00");
   await page.getByTestId("record-save").click();
   await expect(page.getByTestId("records-table")).toContainText("Вторая");
 
-  await page.getByTestId("record-edit").click();
+  await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Третья");
   await page.getByTestId("effective-at").fill("10.06.2024 12:00");
   await page.getByTestId("record-save").click();
@@ -57,11 +58,12 @@ test("внутридневные правки, одинаковая метка �
 
   await page.getByTestId("record-cancel").click();
   await page.getByTestId("effective-at").fill("10.06.2024 18:00");
-  await page.getByTestId("record-delete").click();
-  await confirmAction(page, true);
+  await clickRowAction(page, "record-delete");
+  await confirmRecordDelete(page, "H-1", true);
   await expect(page.getByTestId("page-status")).toContainText("0 записей");
   await chooseOption(page, "as-of-mode", "datetime");
   await page.getByTestId("as-of-dttm").fill("10.06.2024 13:00");
+  await page.getByTestId("record-actions").click();
   await expect(page.getByTestId("record-versions")).toBeVisible();
   await page.getByTestId("record-versions").click();
   await expect(
@@ -99,7 +101,7 @@ test("будущая версия скрыта в текущем срезе и �
   await page.getByTestId("effective-at").fill("10.06.2024 11:00");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("Прошлое");
-  await page.getByTestId("record-edit").click();
+  await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Будущее");
   await page.getByTestId("effective-at").fill("01.01.2099 03:00");
   await page.getByTestId("record-save").click();

@@ -1,7 +1,8 @@
 import { expect, test } from "./fixtures";
 import {
   chooseOption,
-  confirmAction,
+  clickRowAction,
+  confirmRecordDelete,
   createDictionary,
   login,
   openDictionary,
@@ -111,7 +112,7 @@ test("создание записи проверяет обязательнос�
     /ключ|уникальн/i,
   );
 
-  await page.getByTestId("record-edit").click();
+  await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Черновик");
   await page.getByTestId("record-cancel").click();
   await expect(page.getByTestId("field-name")).toHaveValue("");
@@ -129,11 +130,11 @@ test("повторное сохранение не создаёт дубль, у
   await page.getByTestId("record-insert").dblclick();
   await expect(page.getByTestId("page-status")).toContainText("1 записей");
 
-  await page.getByTestId("record-delete").click();
-  await confirmAction(page, false);
+  await clickRowAction(page, "record-delete");
+  await confirmRecordDelete(page, "Z-1", false);
   await expect(page.getByTestId("records-table")).toContainText("Z-1");
-  await page.getByTestId("record-delete").click();
-  await confirmAction(page, true);
+  await clickRowAction(page, "record-delete");
+  await confirmRecordDelete(page, "Z-1", true);
   await expect(page.getByTestId("page-status")).toContainText("0 записей");
 });
 

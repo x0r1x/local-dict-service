@@ -92,7 +92,7 @@ export function RecordsPanel({
   const [summaryErrors, setSummaryErrors] = useState<string[]>([]);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [deleteEffectiveAt, setDeleteEffectiveAt] = useState("");
-  const [bulkEffectiveAt, setBulkEffectiveAt] = useState("");
+  const [panelExited, setPanelExited] = useState(true);
   const initialDraft = useRef("");
   const invalidDates = useRef<Record<string, boolean>>({});
   const openerRef = useRef<HTMLElement | null>(null);
@@ -375,6 +375,23 @@ export function RecordsPanel({
     onCreateHandled?.();
   }, [createRequest]);
 
+  useEffect(() => {
+    if (panelOpen) {
+      setPanelExited(false);
+      return;
+    }
+    let frame = 0;
+    const waitUntilGone = () => {
+      if (!document.querySelector('[data-testid="record-panel"]')) {
+        setPanelExited(true);
+        return;
+      }
+      frame = requestAnimationFrame(waitUntilGone);
+    };
+    waitUntilGone();
+    return () => cancelAnimationFrame(frame);
+  }, [panelOpen]);
+
   function sortByColumn(name: string) {
     if (sortBy === name)
       setSortDir((current) => (current === "asc" ? "desc" : "asc"));
@@ -533,6 +550,21 @@ export function RecordsPanel({
           {error}
         </div>
       )}
+      {dictionary.historized &&
+        !panelOpen &&
+        panelExited &&
+        selectionActive && (
+          <label className="flex max-w-md flex-col gap-1 text-sm text-muted-foreground">
+            Дата действия ({timeZone})
+            <DateTimeField
+              testId="effective-at"
+              timeZone={timeZone}
+              disabled={!writable}
+              value={effectiveAt}
+              onChange={setEffectiveAt}
+            />
+          </label>
+        )}
       <Sheet
         open={history !== null}
         onOpenChange={(open) => !open && setHistory(null)}
@@ -649,7 +681,6 @@ export function RecordsPanel({
             variant="destructive"
             disabled={!writable}
             onClick={() => {
-              setBulkEffectiveAt("");
               setPendingBulkDelete(true);
             }}
           >
@@ -1019,7 +1050,7 @@ export function RecordsPanel({
           const chosen = selectedRows;
           setPendingBulkDelete(false);
 
-          const effective = parseEffective(bulkEffectiveAt, setError);
+          const effective = parseEffective(effectiveAt, setError);
           if (effective === null) return;
           void (async () => {
             try {
@@ -1047,19 +1078,7 @@ export function RecordsPanel({
             }
           })();
         }}
-      >
-        {dictionary.historized && (
-          <label className="flex flex-col gap-1 text-sm">
-            Дата действия ({timeZone})
-            <DateTimeField
-              testId="bulk-effective-at"
-              timeZone={timeZone}
-              value={bulkEffectiveAt}
-              onChange={setBulkEffectiveAt}
-            />
-          </label>
-        )}
-      </ConfirmDialog>
+      />
     </div>
   );
 }

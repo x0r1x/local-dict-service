@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pyiceberg.exceptions import NoSuchTableError
 
 from dict_service.application.services import DictionaryService
 from dict_service.config import Settings
@@ -34,7 +35,10 @@ class FakeCatalog:
         self.locations = locations or {}
         self.list_calls = 0
         self.table_locations: list[str | None] = []
-        self.tables: dict[str, SimpleNamespace] = {}
+        self.tables: dict[str, object] = {}
+        self.refuse_load: set[str] = set()
+        self.refuse_list_tables: set[str] = set()
+        self.refuse_drop: set[str] = set()
 
     def __getattr__(self, name: str):
         if name == "create_" + "namespace":
@@ -64,9 +68,85 @@ class FakeCatalog:
             raise PermissionError("denied")
         raise _CapturedLocation()
 
+    def list_tables(self, namespace: str):
+        name = namespace[0] if isinstance(namespace, tuple) else str(namespace)
+        if name in self.refuse_list_tables:
+            raise PermissionError("denied")
+        return [tuple(ident.split(".")) for ident in self.tables if ident.startswith(f"{name}.")]
+
+    def load_table(self, identifier: str):
+        ident = identifier if isinstance(identifier, str) else ".".join(identifier)
+        if ident in self.refuse_load:
+            raise PermissionError("denied")
+        table = self.tables.get(ident)
+        if table is None:
+            raise NoSuchTableError(ident)
+        return table
+
+    def drop_table(self, identifier: str):
+        ident = identifier if isinstance(identifier, str) else ".".join(identifier)
+        if ident in self.refuse_drop:
+            raise PermissionError("denied")
+        self.tables.pop(ident, None)
+
 
 class _CapturedLocation(Exception):
     """Останов после записи location в create_table."""
+
+
+class _StringType:
+    pass
+
+
+_StringType.__name__ = "StringType"
+
+
+class FakeTable:
+    def __init__(self, schema: str, name: str, scan_error: Exception | None = None) -> None:
+        self._ident = (schema, name)
+        self._scan_error = scan_error
+        self.metadata = SimpleNamespace(
+            properties={
+                "dict.title": name,
+                "dict.description": "",
+                "dict.schema": schema,
+                "dict.historized": "false",
+                "dict.valid-from": "valid_from_dttm",
+                "dict.valid-to": "valid_to_dttm",
+                "dict.business-key": '["code"]',
+                "dict.unique-fields": "[]",
+            }
+        )
+
+    def name(self):
+        return self._ident
+
+    def location(self):
+        return f"s3a://warehouse/{self._ident[0]}.db/{self._ident[1]}"
+
+    def current_snapshot(self):
+        return None
+
+    def schema(self):
+        field = SimpleNamespace(name="code", field_id=1, required=True, doc="", field_type=_StringType())
+        return SimpleNamespace(fields=[field], identifier_field_ids=[1])
+
+    def scan(self, **kwargs):
+        if self._scan_error is not None:
+            raise self._scan_error
+        import pyarrow as pa
+
+        class _Scan:
+            def to_arrow(self_inner):
+                return pa.table({"code": pa.array([], type=pa.string())})
+
+        return _Scan()
+
+    def upsert(self, *args, **kwargs):
+        error = getattr(self, "_write_error", None)
+        if error is not None:
+            raise error
+        raise AssertionError("upsert was not expected")
 
 
 def _store(monkeypatch, catalog: FakeCatalog) -> IcebergDictionaryStore:
@@ -347,3 +427,98 @@ def test_app_compose_uses_dict_service_minio_user():
     assert "dict-service" in env_example
     e2e_compose = (REPO / "deploy" / "docker-compose.e2e.yml").read_text(encoding="utf-8")
     assert "minioadmin" not in e2e_compose
+
+
+def test_load_table_denial_is_forbidden_not_missing(monkeypatch):
+    catalog = FakeCatalog(["dicts"])
+    catalog.refuse_load.add("dicts.countries")
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(ForbiddenError):
+        store.get_dictionary("countries")
+    with pytest.raises(ForbiddenError):
+        store.create_dictionary(_dictionary("countries", "dicts"), author="admin", comment="create")
+
+
+def test_list_tables_denial_does_not_hide_catalog(monkeypatch):
+    catalog = FakeCatalog(["dicts", "ops"])
+    catalog.tables["ops.regions"] = FakeTable("ops", "regions")
+    catalog.refuse_list_tables.add("ops")
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(ForbiddenError):
+        store.list_dictionaries()
+
+
+def test_list_tables_failure_is_not_hidden(monkeypatch):
+    catalog = FakeCatalog(["ops"])
+    catalog.tables["ops.regions"] = FakeTable("ops", "regions")
+
+    def boom(namespace):
+        raise RuntimeError("catalog down")
+
+    catalog.list_tables = boom  # type: ignore[method-assign]
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(RuntimeError, match="catalog down"):
+        store.list_dictionaries()
+
+
+def test_record_read_s3_denial_is_forbidden(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from dict_service.application.services import DictionaryService
+    from dict_service.infrastructure.files import TabularFileAdapter
+    from dict_service.infrastructure.keycloak import FakeTokenValidator
+    from dict_service.infrastructure.memory import NoOpQueryEngine
+    from dict_service.main import create_app
+
+    catalog = FakeCatalog(["dicts"])
+    catalog.tables["dicts.countries"] = FakeTable("dicts", "countries", scan_error=PermissionError("AccessDenied"))
+    store = _store(monkeypatch, catalog)
+    files = TabularFileAdapter()
+    service = DictionaryService(store, store, NoOpQueryEngine(), files, files)
+    client = TestClient(
+        create_app(
+            dictionary_service=service,
+            identity_provider=FakeTokenValidator(
+                {"admin-token": {"preferred_username": "admin", "realm_access": {"roles": ["admin"]}}}
+            ),
+        )
+    )
+    response = client.get("/api/v1/dictionaries/countries/records", headers={"Authorization": "Bearer admin-token"})
+    assert response.status_code == 403
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.json()["status"] == 403
+
+
+def test_record_write_s3_denial_is_forbidden(monkeypatch):
+    catalog = FakeCatalog(["dicts"])
+    table = FakeTable("dicts", "countries")
+    table._write_error = PermissionError("AccessDenied")
+    catalog.tables["dicts.countries"] = table
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(ForbiddenError):
+        store.insert_record("countries", {"code": "RU"}, author="admin", comment="insert")
+
+
+def test_drop_table_denial_is_forbidden(monkeypatch):
+    catalog = FakeCatalog(["dicts"])
+    catalog.tables["dicts.countries"] = FakeTable("dicts", "countries")
+    catalog.refuse_drop.add("dicts.countries")
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(ForbiddenError):
+        store.delete_dictionary("countries")
+
+
+def test_settings_default_to_dict_service_keys():
+    settings = Settings()
+    assert settings.s3_access_key == "dict-service"
+    assert settings.s3_secret_key == "dict-service-secret"
+
+
+def test_schema_without_property_comes_from_catalog_identifier(monkeypatch):
+    store = _store(monkeypatch, FakeCatalog(["dicts"]))
+    table = FakeTable("dicts", "countries")
+    table.metadata.properties.pop("dict.schema")
+    table.name = lambda: "countries"  # type: ignore[method-assign]
+    table.location = lambda: "s3a://warehouse/dicts.db/countries"  # type: ignore[method-assign]
+    assert store._schema_of(table) != "dicts.db"
+    assert store._schema_of(table) == ""

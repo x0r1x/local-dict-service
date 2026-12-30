@@ -51,6 +51,7 @@ export function FieldCombobox({
 }) {
   const [open, setOpen] = useState(false);
   const [listId, setListId] = useState<string>();
+  const [activeId, setActiveId] = useState<string>();
   const [query, setQuery] = useState(value);
   const [typed, setTyped] = useState(false);
   const [active, setActive] = useState(value);
@@ -84,14 +85,19 @@ export function FieldCombobox({
   useEffect(() => {
     if (!open) {
       setListId(undefined);
+      setActiveId(undefined);
       return;
     }
     const frame = window.requestAnimationFrame(() => {
       const list = document.querySelector('[data-slot="command-list"]');
       setListId(list?.id || undefined);
+      const selected = document.querySelector(
+        '[data-slot="command-item"][data-selected="true"]',
+      );
+      setActiveId(selected?.id || undefined);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, filtered.length]);
+  }, [open, filtered.length, active]);
 
   function choose(next: string) {
     setCommitted(next);
@@ -132,14 +138,18 @@ export function FieldCombobox({
       return;
     }
     if (event.key === "Home") {
+      if (!open) {
+        return;
+      }
       event.preventDefault();
-      setOpen(true);
       setActive(filtered[0] || "");
       return;
     }
     if (event.key === "End") {
+      if (!open) {
+        return;
+      }
       event.preventDefault();
-      setOpen(true);
       setActive(filtered[filtered.length - 1] || "");
       return;
     }
@@ -185,6 +195,7 @@ export function FieldCombobox({
             aria-expanded={open}
             aria-autocomplete="list"
             aria-controls={listId}
+            aria-activedescendant={open ? activeId : undefined}
             aria-required={required ? "true" : undefined}
             autoComplete="off"
             disabled={disabled}

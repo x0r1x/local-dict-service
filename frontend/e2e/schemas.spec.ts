@@ -181,7 +181,14 @@ test("клавиатура combobox схемы", async ({ page }) => {
   await login(page, "admin", "admin");
   await openCreate(page);
   const schema = page.getByTestId("dict-schema");
+  await schema.focus();
+  await expect(schema).toHaveAttribute("aria-expanded", "false");
+  await schema.press("Home");
+  await expect(schema).toHaveAttribute("aria-expanded", "false");
+  await schema.press("End");
+  await expect(schema).toHaveAttribute("aria-expanded", "false");
   await schema.click();
+  await expect(schema).toHaveAttribute("aria-activedescendant", /.+/);
   await schema.press("Home");
   await schema.press("Enter");
   await expect(schema).toHaveValue("default");

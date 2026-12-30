@@ -74,6 +74,42 @@ REVERSE_TYPE = {
 
 UNIQUE_PROP = "dict.unique-fields"
 
+_ACCESS_DENIED_CODES = {
+    "AccessDenied",
+    "AccessDeniedException",
+    "Forbidden",
+    "UnauthorizedAccess",
+    "403",
+}
+_ACCESS_DENIED_NAMES = {"MetaException", "ForbiddenException", "AccessDeniedException"}
+_ACCESS_DENIED_TEXT = (
+    "accessdenied",
+    "access denied",
+    "not authorized",
+    "permission denied",
+    "forbidden",
+)
+
+
+def _is_access_denied(exc: BaseException) -> bool:
+    if isinstance(exc, PermissionError):
+        return True
+    if isinstance(exc, ClientError):
+        error = exc.response.get("Error") or {}
+        status = (exc.response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+        if str(error.get("Code", "")) in _ACCESS_DENIED_CODES or status == 403:
+            return True
+    if exc.__class__.__name__ in _ACCESS_DENIED_NAMES:
+        return True
+    text = str(exc).lower()
+    return any(token in text for token in _ACCESS_DENIED_TEXT)
+
+
+def _forbidden_from(exc: BaseException, schema: str | None = None) -> ForbiddenError:
+    if schema:
+        return ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.")
+    return ForbiddenError("Недостаточно прав на схему или префикс склада.")
+
 
 def _ensure_bucket(settings: Settings) -> None:
     client = boto3.client(
@@ -248,11 +284,7 @@ class IcebergDictionaryStore:
         ident = table.name()
         if isinstance(ident, tuple) and len(ident) >= 2:
             return str(ident[-2])
-        location = table.location() or ""
-        without_scheme = location.split("://", 1)[-1]
-        _bucket, _, prefix = without_scheme.partition("/")
-        parts = [part for part in prefix.strip("/").split("/") if part]
-        return parts[0] if parts else ""
+        return ""
 
     def _find_table(self, name: str):
         matches: list[tuple[str, object]] = []
@@ -261,8 +293,10 @@ class IcebergDictionaryStore:
                 table = self._retry_catalog(lambda schema=schema: self._catalog.load_table(f"{schema}.{name}"))
             except (NoSuchTableError, NoSuchNamespaceError):
                 continue
-            except Exception:
-                continue
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc, schema) from exc
+                raise
             if not self._is_dictionary_table(table):
                 continue
             matches.append((self._schema_of(table) or schema, table))
@@ -281,6 +315,12 @@ class IcebergDictionaryStore:
             return self._retry_catalog(action)
         except CommitFailedException as exc:
             raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+        except ForbiddenError:
+            raise
+        except Exception as exc:
+            if _is_access_denied(exc):
+                raise _forbidden_from(exc) from exc
+            raise
 
     def _unique_from_props(self, table) -> set[str]:
         raw = table.metadata.properties.get(UNIQUE_PROP, "[]")
@@ -402,20 +442,30 @@ class IcebergDictionaryStore:
         for schema in self.list_allowed_schemas():
             try:
                 tables = self._retry_catalog(lambda schema=schema: self._catalog.list_tables(schema))
-            except Exception:
-                continue
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc, schema) from exc
+                raise
             for ident in tables:
                 name = ident[-1] if isinstance(ident, tuple) else str(ident).split(".")[-1]
                 if name in seen:
                     continue
                 try:
                     table = self._retry_catalog(lambda schema=schema, name=name: self._catalog.load_table(f"{schema}.{name}"))
-                except Exception:
+                except NoSuchTableError:
                     continue
+                except Exception as exc:
+                    if _is_access_denied(exc):
+                        raise _forbidden_from(exc, schema) from exc
+                    raise
                 if not self._is_dictionary_table(table):
                     continue
                 seen.add(name)
-                result.append(self._to_dictionary(name, table))
+                dictionary = self._to_dictionary(name, table)
+                if not dictionary.schema:
+                    dictionary.schema = schema
+                    dictionary.qualified_name = f"{schema}.{name}"
+                result.append(dictionary)
         return sorted(result, key=lambda item: item.name)
 
     def get_dictionary(self, name: str) -> Dictionary:
@@ -475,6 +525,10 @@ class IcebergDictionaryStore:
                     table.append(empty, snapshot_properties=self._props(author, comment, "create"))
                 except CommitFailedException as exc:
                     raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+                except Exception as exc:
+                    if _is_access_denied(exc):
+                        raise _forbidden_from(exc, schema) from exc
+                    raise
 
         try:
             self._retry_catalog(create)
@@ -531,8 +585,18 @@ class IcebergDictionaryStore:
         with self._lock(name):
             schema, table = self._find_table(name)
             location = table.location()
-            self._retry_catalog(lambda: self._catalog.drop_table(f"{schema}.{name}"))
-            self._purge_location(name, location)
+            try:
+                self._retry_catalog(lambda: self._catalog.drop_table(f"{schema}.{name}"))
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc, schema) from exc
+                raise
+            try:
+                self._purge_location(name, location)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc, schema) from exc
+                raise
 
     def _schema_matches(self, actual: list[FieldSchema], expected: list[FieldSchema]) -> bool:
         if len(actual) != len(expected):
@@ -649,7 +713,12 @@ class IcebergDictionaryStore:
         table = self._load(name)
         resolved = snapshot_id
         if as_of is not None and resolved is None:
-            snapshot = table.snapshot_as_of_timestamp(int(_aware(as_of).timestamp() * 1000))
+            try:
+                snapshot = table.snapshot_as_of_timestamp(int(_aware(as_of).timestamp() * 1000))
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
             if snapshot is None:
                 return []
             resolved = snapshot.snapshot_id
@@ -658,7 +727,12 @@ class IcebergDictionaryStore:
             scan_kwargs["snapshot_id"] = resolved
         if row_filter is not None:
             scan_kwargs["row_filter"] = row_filter
-        arrow = table.scan(**scan_kwargs).to_arrow()
+        try:
+            arrow = table.scan(**scan_kwargs).to_arrow()
+        except Exception as exc:
+            if _is_access_denied(exc):
+                raise _forbidden_from(exc) from exc
+            raise
         cleaned = []
         for row in arrow.to_pylist():
             item = {}
@@ -833,10 +907,16 @@ class IcebergDictionaryStore:
 
     def list_snapshots(self, name: str) -> list[SnapshotInfo]:
         table = self._load(name)
-        current = table.current_snapshot()
+        try:
+            current = table.current_snapshot()
+            snapshots = list(table.snapshots())
+        except Exception as exc:
+            if _is_access_denied(exc):
+                raise _forbidden_from(exc) from exc
+            raise
         current_id = current.snapshot_id if current else None
         result = []
-        for snapshot in reversed(table.snapshots()):
+        for snapshot in reversed(snapshots):
             summary = _summary_map(snapshot)
             operation = summary.get("dict.operation") or summary.get("operation") or ""
             result.append(
@@ -908,6 +988,10 @@ class IcebergDictionaryStore:
                 raise ConflictError(str(exc)) from exc
             except CommitFailedException as exc:
                 raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
             table = self._load(name)
             dictionary = self._to_dictionary(name, table)
             restored = self._rows(name, stringify=False)

@@ -1,86 +1,63 @@
-# Правила для агентов
+# AGENTS.md
 
-Общие принципы репозитория `local-dict-service`. Роли: [`.cursor/agents/`](.cursor/agents/). Цикл фичи: [`docs/features/README.md`](docs/features/README.md). Навыки: [`docs/agents/SKILLS.md`](docs/agents/SKILLS.md).
+Краткие правила для любого агента или инструмента, который работает с этим кодом.
 
-Правило владельца сильнее умолчания пакета навыков. Конфликты перечислены ниже.
+## Сборка
 
-Каждая роль и рабочий поток выполняются на grok-4.7 с reasoning effort high.
+Backend собирается через uv. Из каталога `backend`:
 
-## Required skills
+```bash
+uv sync --group dev --group test
+```
 
-Координатор до работы загружает эти навыки инструментом skill. Имена — как в облачном каталоге.
+## Тесты
 
-- `using-superpowers` — в начале работы, чтобы найти и загрузить нужные навыки.
-- `dispatching-parallel-agents` — когда две и больше независимые задачи можно вести параллельно.
-- `subagent-driven-development` — когда план исполняется через субагентов.
-- `finishing-a-development-branch` — только до открытия или обновления PR. Слияние делает владелец.
+Из каталога `backend`:
 
-`ponytail-task-to-pr` — только по явному вызову владельца.
+```bash
+uv run pytest tests/unit
+RUN_INTEGRATION=1 uv run pytest tests/integration
+RUN_E2E=1 uv run pytest tests/e2e
+```
 
-## Язык и слияние
+Интеграционные тесты требуют поднятых MinIO и Hive Metastore. Сквозной тест сам поднимает compose-стек `dict-e2e`.
 
-- UI, отчёты и описания PR — на русском.
-- Сливает владелец Aleksey Kashin (x0r1x). Агенты не сливают PR.
+Playwright: сначала стенд `docker compose up --build` из корня репозитория, затем из каталога `frontend`:
 
-## Архитектура и сборка
+```bash
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
 
-- Гексагональные пакеты: `domain` / `application` / `infrastructure` / `api`.
-- Backend: FastAPI и PyIceberg. Сборка через uv.
+Конфиг: `frontend/playwright.config.ts`, базовый URL `http://localhost:8080`.
+
+## Стенд
+
+Нужны Docker и Docker Compose. Из корня репозитория:
+
+```bash
+docker compose up --build
+```
+
+Корневой `docker-compose.yml` подключает `deploy/docker-compose.yml`. UI/API: `http://localhost:8080`.
+
+## Архитектура
+
+Гексагональные пакеты в `backend/src/dict_service/`: `domain` / `application` / `infrastructure` / `api`. Зависимости: `api` → `application` → `domain`; `infrastructure` реализует порты `application`. Frontend: `frontend/src/` (`app/`, `pages/`, `features/`, `shared/`).
+
+## SCD1 и SCD2
+
+- `historized=false` — SCD1: перезапись строки и физическое удаление.
+- `historized=true` — SCD2: интервалы действия. Колонки по умолчанию `valid_from_dttm` / `valid_to_dttm`, имена настраиваются. Открытый конец: `9999-12-31 23:59:59`.
+- `as_of_date` — состояние на конец бизнес-дня в `BUSINESS_TIMEZONE` (по умолчанию `Europe/Moscow`). `as_of_dttm` — точный момент.
 
 ## API
 
-- Префикс `/api/v1`. Ошибки — `application/problem+json`.
-- Мутации требуют `If-Match` и `ETag`: устаревший снимок — `412`, нет заголовка — `428`.
-- Контракт `ETag` и `If-Match` бери из [`docs/api.md`](docs/api.md) и кода на ветке, которую меняешь. `ETag` `"0"` для таблицы без снимка применяй только если эта ветка уже так реализует.
+Префикс `/api/v1`. Ошибки — `application/problem+json`. Подробности: [`docs/api.md`](docs/api.md).
 
-## SCD2
+Мутации записей, схемы, импорта, отката и удаления таблицы требуют `If-Match` с ETag текущего снимка. Нет заголовка — `428`, несовпадение — `412`. На этой ветке `GET /api/v1/dictionaries/{name}` ставит `ETag` только если снимок есть; без снимка мутация с `If-Match` отвечает `412`.
 
-- Колонки интервала `valid_from_dttm` / `valid_to_dttm` настраиваются. Открытый конец: `9999-12-31 23:59:59`.
-- Служебные поля: `is_current`, `deleted_flg`, `changed_by`, `change_comment`.
-- `as_of_date` — последнее состояние этого дня в `Europe/Moscow`. `as_of_dttm` — точный момент.
+## UI
 
-## Тесты UI
-
-- Проверять каждую кнопку: happy, edge и negative.
-- axe в темах «Операционный» и «Тёмный». Узкий экран 390px.
-- Держать [`docs/ui-test-matrix.md`](docs/ui-test-matrix.md) в синхроне с тестами.
-
-## Поставка
-
-- Не делать force-push общих веток. Маленькие PR. Зелёный CI.
-
-## Цикл
-
-Порядок: Architect → Tester фаза 1 → Developer → Reviewer → Tester фаза 2.
-
-RETURN или FAIL возвращает работу Developer, либо Architect, если ошибка в спецификации. Не больше 3 циклов, затем остановка и эскалация владельцу.
-
-PR готов к слиянию владельцем только при зелёном CI, Reviewer APPROVE и Tester PASS.
-
-Замечание ревьюера, которое повторилось дважды, становится детерминированной проверкой: правило lint, тест или шаг CI.
-
-## Координатор
-
-Координатор пишет код не сам, а ведёт цикл. Каждая роль и рабочий поток выполняются на grok-4.7 с reasoning effort high.
-
-Навыки Superpowers берутся из плагина маркетплейса, навыки Ponytail — из общей библиотеки навыков владельца. Копий пакетов в репозитории нет. Если навык недоступен, координатор останавливается и сообщает владельцу. Копии пакетов в репозиторий не класть.
-
-## Роли и навыки
-
-| Роль | Навыки |
-| --- | --- |
-| Координатор | `using-superpowers`, `dispatching-parallel-agents`, `subagent-driven-development`; `finishing-a-development-branch` только до открытия или обновления PR |
-| Architect | `brainstorming` только на воротах дизайна владельца, `writing-plans`, `ponytail` |
-| Tester | `test-driven-development`, `verification-before-completion` |
-| Developer | `ponytail` всегда для всего кода, `executing-plans`, `test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review` |
-| Reviewer | `ponytail-review`, `requesting-code-review`. Readonly |
-
-Architect пишет `spec.md` и `plan.md`. Новый дизайн или архитектура требуют одобрения владельца. Вопросы brainstorming идут владельцу только на этих воротах. Шаги из уже одобренного `docs/ux/ux-plan.md` нового одобрения не требуют.
-
-## Конфликты с пакетами
-
-- `finishing-a-development-branch` предлагает merge, PR или оставить ветку. Побеждает правило владельца: агент только открывает или обновляет PR и не сливает.
-- `brainstorming` задаёт вопросы партнёру до сборки. Побеждает правило владельца: вопросы владельцу только для нового дизайна или архитектуры. Одобренный `docs/ux/ux-plan.md` нового одобрения не требует.
-- `ponytail-task-to-pr` допускает до 10 кругов ревью. Побеждает правило владельца: не больше 3 циклов, затем эскалация. Навык загружается только по явному вызову владельца.
-- Ponytail: «trivial changes need none» для тестов. Побеждает правило владельца: каждая кнопка, happy, edge и negative, axe в обеих темах, 390px, синхрон `docs/ui-test-matrix.md`.
-- Облачный агент не запускает `sessionStart`. Superpowers ставит владелец плагином маркетплейса Cursor. Ponytail берётся из общей библиотеки навыков владельца. Если навык не загрузился, работа останавливается: пакет в репозиторий не копировать.
+Tailwind v4 и shadcn. Интерфейс на русском (`frontend/index.html`, `lang="ru"`). Даты в UI: `DD.MM.YYYY`.

@@ -137,6 +137,7 @@ test("составной ключ сверяется как code / name", async 
   await page.getByTestId("schema-pk-1").check();
   await page.getByTestId("create-submit").click();
   await openDictionary(page, name);
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("K-1");
   await page.getByTestId("field-name").fill("Ключ");
   await page.getByTestId("record-insert").click();
@@ -184,6 +185,7 @@ test("снимок отключает правку и удаление, отка
   await login(page, "admin", "admin");
   const name = uniqueName("ui_rowsnap");
   await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("S-1");
   await page.getByTestId("field-name").fill("Снимок");
   await page.getByTestId("effective-at").fill("10.06.2024 08:00");
@@ -211,6 +213,7 @@ test("ключ удаления: пробел, регистр, Enter и обры
   await login(page, "admin", "admin");
   const name = uniqueName("ui_rowneg");
   await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
   await page.getByTestId("field-code").fill("K-1");
   await page.getByTestId("field-name").fill("Ключ");
   await page.getByTestId("record-insert").click();

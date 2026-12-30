@@ -224,7 +224,7 @@ test("редактор пользуется панелью", async ({ page }) =>
   await page.getByTestId("columns-menu").click();
   await expect(page.getByTestId("column-toggle-code")).toBeDisabled();
   await expect(page.getByTestId("column-toggle-code")).toBeChecked();
-  await expect(page.getByTestId("record-insert")).toBeEnabled();
+  await expect(page.getByTestId("add-record")).toBeEnabled();
 });
 
 test("наблюдатель пользуется панелью без права записи", async ({ page }) => {
@@ -236,7 +236,7 @@ test("наблюдатель пользуется панелью без прав
   await page.getByTestId("columns-menu").click();
   await expect(page.getByTestId("column-toggle-code")).toBeDisabled();
   await expect(page.getByTestId("column-toggle-code")).toBeChecked();
-  await expect(page.getByTestId("record-insert")).toBeDisabled();
+  await expect(page.getByTestId("add-record")).toBeDisabled();
 });
 
 test("пустой фильтр, битые настройки и обрыв списка", async ({ page }) => {

@@ -1977,6 +1977,18 @@
           "business_timezone": {
             "type": "string",
             "title": "Business Timezone"
+          },
+          "environment": {
+            "type": "string",
+            "title": "Environment"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "build": {
+            "type": "string",
+            "title": "Build"
           }
         },
         "type": "object",
@@ -1984,7 +1996,10 @@
           "keycloak_url",
           "realm",
           "client_id",
-          "business_timezone"
+          "business_timezone",
+          "environment",
+          "version",
+          "build"
         ],
         "title": "PublicConfigOut"
       },

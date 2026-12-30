@@ -1,6 +1,6 @@
 # API
 
-Базовый префикс: `/api/v1`. Спецификация: `/api/v1/openapi.json`, Swagger UI: `/api/v1/docs`, ReDoc: `/api/v1/redoc`. Файл `docs/openapi.json` зафиксирован в репозитории.
+Базовый префикс: `/api/v1`. `GET /api/v1/config` возвращает адрес Keycloak, часовой пояс, окружение, версию и сборку для строки состояния интерфейса. Спецификация: `/api/v1/openapi.json`, Swagger UI: `/api/v1/docs`, ReDoc: `/api/v1/redoc`. Файл `docs/openapi.json` зафиксирован в репозитории.
 
 Ошибки возвращаются как `application/problem+json` (RFC 9457): `type`, `title`, `status`, `detail`, `instance`.
 

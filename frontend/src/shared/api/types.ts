@@ -72,6 +72,9 @@ export interface PublicConfig {
   realm: string;
   client_id: string;
   business_timezone: string;
+  environment: string;
+  version: string;
+  build: string;
 }
 
 export interface ImportPreview {

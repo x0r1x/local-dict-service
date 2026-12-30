@@ -144,6 +144,8 @@ services:
       DICT_NAMESPACE: ${DICT_NAMESPACE:-dicts}
       SEED_DEMO: ${SEED_DEMO:-true}
       BUSINESS_TIMEZONE: ${BUSINESS_TIMEZONE:-Europe/Moscow}
+      APP_ENVIRONMENT: ${APP_ENVIRONMENT:-stand}
+      APP_BUILD: ${APP_BUILD:-local}
       KEYCLOAK_URL: http://keycloak:8080
       KEYCLOAK_PUBLIC_URL: http://localhost:${KEYCLOAK_PORT:-8081}
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-dictionaries}

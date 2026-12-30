@@ -129,6 +129,9 @@ class PublicConfigOut(BaseModel):
     realm: str
     client_id: str
     business_timezone: str
+    environment: str
+    version: str
+    build: str
 
 
 class RollbackIn(BaseModel):

@@ -3,15 +3,21 @@ import type { Me, PublicConfig } from "../api/types";
 
 let keycloak: Keycloak | null = null;
 let businessTimezone = "Europe/Moscow";
+let publicConfig: PublicConfig | null = null;
 
 export function getBusinessTimezone() {
   return businessTimezone;
+}
+
+export function getPublicConfig() {
+  return publicConfig;
 }
 
 export async function initAuth(): Promise<Keycloak> {
   const config = (await fetch("/api/v1/config").then((response) =>
     response.json(),
   )) as PublicConfig;
+  publicConfig = config;
   businessTimezone = config.business_timezone || "Europe/Moscow";
   keycloak = new Keycloak({
     url: config.keycloak_url,

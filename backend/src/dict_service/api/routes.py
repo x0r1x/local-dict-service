@@ -119,6 +119,9 @@ def public_config(settings: Annotated[Settings, Depends(get_settings)]) -> Publi
         realm=settings.keycloak_realm,
         client_id=settings.keycloak_client_id,
         business_timezone=settings.business_timezone,
+        environment=settings.app_environment,
+        version="1.0.0",
+        build=settings.app_build,
     )
 
 

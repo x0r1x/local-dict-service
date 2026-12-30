@@ -27,6 +27,10 @@
   --color-sidebar: var(--sidebar);
   --color-header: var(--header);
   --color-header-foreground: var(--header-foreground);
+  --color-header-control: var(--header-control);
+  --color-header-control-hover: var(--header-control-hover);
+  --color-environment-prod: var(--environment-prod);
+  --color-environment-prod-foreground: var(--environment-prod-foreground);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
@@ -71,6 +75,10 @@
   --sidebar-ring: #0977b5;
   --header: #0977b5;
   --header-foreground: #ffffff;
+  --header-control: #064e78;
+  --header-control-hover: #053e60;
+  --environment-prod: #9a3412;
+  --environment-prod-foreground: #ffffff;
   --radius: 0.625rem;
 }
 
@@ -103,6 +111,10 @@
   --sidebar-ring: #1e9fe9;
   --header: #0e1016;
   --header-foreground: #ffffff;
+  --header-control: #1b2433;
+  --header-control-hover: #243044;
+  --environment-prod: #c2410c;
+  --environment-prod-foreground: #ffffff;
   --radius: 1.125rem;
 }
 

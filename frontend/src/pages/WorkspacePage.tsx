@@ -4,11 +4,16 @@ import type { Dictionary, FieldSchema, Me } from "../shared/api/types";
 import { getBusinessTimezone, getPublicConfig } from "../shared/auth/session";
 import { formatBusinessMoment } from "../shared/lib/datetime";
 import { can } from "../shared/lib/permissions";
+import { CatalogNav } from "../features/catalog/CatalogNav";
 import { DictionaryDetail } from "../features/dictionary/DictionaryDetail";
 import { CreateDictionaryForm } from "../features/schema/CreateDictionaryForm";
 import { AppFooter } from "../features/shell/AppFooter";
 import { AppHeader } from "../features/shell/AppHeader";
-import { Button } from "../shared/ui/button";
+import {
+  readFavorites,
+  toggleFavorite,
+  writeFavorites,
+} from "../shared/lib/catalog";
 
 export function WorkspacePage({
   me,
@@ -22,6 +27,9 @@ export function WorkspacePage({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [refreshedAt, setRefreshedAt] = useState("");
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const [favorites, setFavorites] = useState<string[]>(() => readFavorites());
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     const saved = localStorage.getItem("dict-theme");
     return saved === "dark" ? "dark" : "ops";
@@ -73,39 +81,37 @@ export function WorkspacePage({
         onHome={() => {
           setCreating(false);
         }}
+        onMenu={() => setCatalogOpen((open) => !open)}
       />
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[272px_1fr]">
-        <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto border-r border-border bg-sidebar p-4 text-sidebar-foreground">
-          <div className="flex items-center justify-between gap-2">
-            <strong>Справочники</strong>
-            <Button
-              data-testid="create-dictionary"
-              disabled={!can(me.permissions, "dict.create")}
-              onClick={() => setCreating(true)}
-            >
-              Создать
-            </Button>
-          </div>
-          {items.map((item) => (
-            <a
-              key={item.name}
-              href={`#${item.name}`}
-              data-testid={`dict-link-${item.name}`}
-              aria-current={selected === item.name ? "page" : undefined}
-              className={`block rounded-xl px-3 py-2 text-inherit no-underline ${selected === item.name ? "bg-sidebar-accent" : "hover:bg-sidebar-accent"}`}
-              onClick={(event) => {
-                event.preventDefault();
-                setSelected(item.name);
-                setCreating(false);
-              }}
-            >
-              <div>{item.title || item.name}</div>
-              <div className="text-sm text-muted-foreground">
-                {item.name} · {item.record_count ?? 0}
-              </div>
-            </a>
-          ))}
-        </aside>
+      <div className="relative grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[288px_1fr]">
+        <div
+          className={`${catalogOpen ? "absolute inset-0 z-20 flex md:static" : "hidden md:flex"} min-h-0`}
+        >
+          <CatalogNav
+            items={items}
+            selected={creating ? null : selected}
+            query={catalogQuery}
+            favorites={favorites}
+            me={me}
+            onQuery={setCatalogQuery}
+            onSelect={(name) => {
+              setSelected(name);
+              setCreating(false);
+              setCatalogOpen(false);
+            }}
+            onFavorite={(name) => {
+              setFavorites((current) => {
+                const next = toggleFavorite(current, name);
+                writeFavorites(next);
+                return next;
+              });
+            }}
+            onCreate={() => {
+              setCreating(true);
+              setCatalogOpen(false);
+            }}
+          />
+        </div>
         <main
           id="main"
           tabIndex={-1}

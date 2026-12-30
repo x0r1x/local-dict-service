@@ -16,6 +16,7 @@ export function AppHeader({
   onTheme,
   onLogout,
   onHome,
+  onMenu,
 }: {
   me: Me;
   theme: string;
@@ -24,6 +25,7 @@ export function AppHeader({
   onTheme: (theme: "ops" | "dark") => void;
   onLogout: () => void;
   onHome: () => void;
+  onMenu: () => void;
 }) {
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-3 bg-header px-4 text-header-foreground">
@@ -34,6 +36,14 @@ export function AppHeader({
       >
         К содержанию
       </a>
+      <Button
+        data-testid="catalog-menu"
+        variant="secondary"
+        className="bg-[#064e78] text-header-foreground hover:bg-[#053e60] md:hidden"
+        onClick={onMenu}
+      >
+        Меню
+      </Button>
       <div className="flex min-w-0 items-center gap-2 font-semibold">
         <span className="grid size-7 place-items-center rounded-md bg-white text-sm text-primary">
           С

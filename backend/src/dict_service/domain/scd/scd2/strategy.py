@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -261,6 +262,10 @@ class Scd2Strategy:
     ) -> ChangeSet:
         if mode not in {"append", "replace"}:
             raise ValidationError("Режим импорта должен быть append или replace")
+        counts = Counter(record_key(dictionary, record) for record in records)
+        duplicate = next((key for key, count in counts.items() if count > 1), None)
+        if duplicate is not None:
+            raise ValidationError("Файл содержит повторяющийся первичный ключ", details={"key": list(duplicate)})
         working = list(rows)
         inserts: list[dict[str, Any]] = []
         updates: list[dict[str, Any]] = []

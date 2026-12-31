@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from dict_service.application.querying import apply_query
-from dict_service.domain.errors import ConflictError, ForbiddenError, NotFoundError, PreconditionError
+from dict_service.domain.errors import ConflictError, ForbiddenError, NotFoundError, PreconditionError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, RecordPage, SnapshotDiff, SnapshotInfo
-from dict_service.domain.validation import record_key, validate_table_name
+from dict_service.domain.validation import record_key, snapshot_row_key, validate_table_name
 
 
 class InMemoryDictionaryStore:
@@ -20,6 +20,7 @@ class InMemoryDictionaryStore:
         self.rows: dict[str, list[dict[str, Any]]] = {}
         self.snapshots: dict[str, list[SnapshotInfo]] = {}
         self.history_rows: dict[str, dict[int, list[dict[str, Any]]]] = {}
+        self.history_fields: dict[str, dict[int, list[FieldSchema]]] = {}
         self._next_snapshot = 1
         self._schemas = list(schemas) if schemas is not None else ["dicts"]
         self._refuse_open = refuse_open or set()
@@ -113,6 +114,7 @@ class InMemoryDictionaryStore:
         self.rows.pop(name, None)
         self.snapshots.pop(name, None)
         self.history_rows.pop(name, None)
+        self.history_fields.pop(name, None)
 
     def update_schema(
         self,
@@ -125,6 +127,15 @@ class InMemoryDictionaryStore:
         comment: str,
     ) -> Dictionary:
         table = self.get_dictionary(name)
+        current_by_id = {field.field_id: field for field in table.fields if field.field_id is not None}
+        current_by_name = {field.name: field for field in table.fields}
+        for field in fields:
+            previous = current_by_id.get(field.field_id) if field.field_id is not None else None
+            if previous is None:
+                previous = current_by_name.get(field.name)
+            if previous is not None and field.required and not previous.required:
+                if any(row.get(previous.name) is None for row in self.rows[name]):
+                    raise ValidationError(f"Поле {field.name} содержит пустые значения")
         table.fields = fields
         if title is not None:
             table.title = title
@@ -169,11 +180,16 @@ class InMemoryDictionaryStore:
     ) -> list[dict[str, Any]]:
         self.get_dictionary(name)
         if snapshot_id is not None:
+            snapshot = next((item for item in self.snapshots[name] if item.snapshot_id == snapshot_id), None)
+            if snapshot is None or snapshot_id not in self.history_rows[name]:
+                raise NotFoundError("Снимок не найден")
+            if snapshot.summary.get("dict.service") == "true":
+                raise NotFoundError("Снимок не найден")
             return deepcopy(self.history_rows[name][snapshot_id])
         if as_of is not None:
             chosen = None
             for snapshot in self.snapshots[name]:
-                if snapshot.timestamp <= as_of:
+                if snapshot.timestamp <= as_of and snapshot.summary.get("dict.service") != "true":
                     chosen = snapshot.snapshot_id
             if chosen is None:
                 return []
@@ -272,6 +288,8 @@ class InMemoryDictionaryStore:
         current = self.tables[name].current_snapshot_id
         result = []
         for snapshot in reversed(self.snapshots[name]):
+            if snapshot.summary.get("dict.service") == "true":
+                continue
             clone = deepcopy(snapshot)
             clone.is_current = clone.snapshot_id == current
             result.append(clone)
@@ -279,8 +297,8 @@ class InMemoryDictionaryStore:
 
     def diff(self, name: str, left_id: int, right_id: int) -> SnapshotDiff:
         dictionary = self.get_dictionary(name)
-        left = {record_key(dictionary, row): row for row in self.history_rows[name][left_id]}
-        right = {record_key(dictionary, row): row for row in self.history_rows[name][right_id]}
+        left = {snapshot_row_key(dictionary, row): row for row in self.history_rows[name][left_id]}
+        right = {snapshot_row_key(dictionary, row): row for row in self.history_rows[name][right_id]}
         added = [right[key] for key in right.keys() - left.keys()]
         removed = [left[key] for key in left.keys() - right.keys()]
         changed = []
@@ -303,28 +321,40 @@ class InMemoryDictionaryStore:
 
     def rollback(self, name: str, snapshot_id: int, *, author: str, comment: str) -> SnapshotInfo:
         self.get_dictionary(name)
-        if snapshot_id not in self.history_rows[name]:
+        target = next((item for item in self.snapshots[name] if item.snapshot_id == snapshot_id), None)
+        if target is None or snapshot_id not in self.history_rows[name]:
+            raise NotFoundError("Снимок не найден")
+        if target.summary.get("dict.service") == "true":
             raise NotFoundError("Снимок не найден")
         current_id = self.tables[name].current_snapshot_id
         if current_id == snapshot_id:
             raise ConflictError("Нельзя откатиться к текущему снимку")
-        ancestors: set[int] = set()
-        cursor = current_id
-        by_id = {item.snapshot_id: item for item in self.snapshots[name]}
-        while cursor is not None:
-            ancestors.add(cursor)
-            parent = by_id[cursor].parent_id if cursor in by_id else None
-            cursor = parent
-        if snapshot_id not in ancestors:
-            raise ConflictError("Откат возможен только к предку текущего снимка")
+        if snapshot_id in self.history_fields.get(name, {}):
+            self.tables[name].fields = deepcopy(self.history_fields[name][snapshot_id])
         self.rows[name] = deepcopy(self.history_rows[name][snapshot_id])
-        self._commit(name, author, comment, "rollback")
-        return self.list_snapshots(name)[0]
+        return self._commit(
+            name,
+            author,
+            comment,
+            "rollback",
+            extra={"dict.operation": "rollback", "dict.visible": "true", "target_snapshot_id": str(snapshot_id)},
+        )
 
-    def _commit(self, name: str, author: str, comment: str, operation: str) -> None:
+    def _commit(
+        self,
+        name: str,
+        author: str,
+        comment: str,
+        operation: str,
+        extra: dict[str, str] | None = None,
+    ) -> SnapshotInfo:
         snapshot_id = self._next_snapshot
         self._next_snapshot += 1
         parent = self.tables[name].current_snapshot_id
+        summary = {"author": author, "comment": comment, "operation": operation}
+        if extra:
+            summary.update(extra)
+            summary.pop("operation", None)
         info = SnapshotInfo(
             snapshot_id=snapshot_id,
             parent_id=parent,
@@ -332,11 +362,13 @@ class InMemoryDictionaryStore:
             operation=operation,
             author=author,
             comment=comment,
-            summary={"author": author, "comment": comment, "operation": operation},
+            summary=summary,
         )
         self.snapshots.setdefault(name, []).append(info)
         self.history_rows.setdefault(name, {})[snapshot_id] = deepcopy(self.rows[name])
+        self.history_fields.setdefault(name, {})[snapshot_id] = deepcopy(self.tables[name].fields)
         self.tables[name].current_snapshot_id = snapshot_id
+        return info
 
 
 class NoOpQueryEngine:

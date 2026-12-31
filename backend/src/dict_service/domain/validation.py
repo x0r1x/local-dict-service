@@ -153,6 +153,21 @@ def record_key(dictionary: Dictionary, record: dict[str, Any]) -> tuple[Any, ...
     return tuple(record.get(name) for name in keys)
 
 
+def snapshot_row_key(dictionary: Dictionary, record: dict[str, Any]) -> tuple[Any, ...]:
+    key = record_key(dictionary, record)
+    if not dictionary.historized:
+        return key
+    stamp = record.get(dictionary.valid_from_column)
+    if isinstance(stamp, str):
+        try:
+            stamp = datetime.fromisoformat(stamp)
+        except ValueError:
+            return (*key, stamp)
+    if isinstance(stamp, datetime):
+        stamp = stamp.isoformat(timespec="microseconds")
+    return (*key, str(stamp))
+
+
 def assert_unique(
     dictionary: Dictionary,
     records: list[dict[str, Any]],
@@ -208,8 +223,6 @@ def validate_schema_evolution(current: list[FieldSchema], updated: list[FieldSch
             raise ValidationError(
                 f"Нельзя изменить тип поля {previous.name} с {previous.type.value} на {field.type.value}"
             )
-        if field.required and not previous.required:
-            raise ValidationError(f"Нельзя сделать поле {field.name} обязательным")
         if field.primary_key and not field.required:
             raise ValidationError(f"Поле первичного ключа {field.name} должно быть обязательным")
     if not any(field.primary_key for field in updated):

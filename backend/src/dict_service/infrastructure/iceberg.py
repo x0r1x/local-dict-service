@@ -722,25 +722,19 @@ class IcebergDictionaryStore:
                     if field.field_id not in matched_ids:
                         update.delete_column(field.name)
 
-            try:
-                if not callable(getattr(table, "transaction", None)):
-                    with table.update_schema(allow_incompatible_changes=True) as update:
+            def commit() -> None:
+                with table.transaction() as txn:
+                    with txn.update_schema(allow_incompatible_changes=True) as update:
                         apply_schema(update)
-                else:
-                    with table.transaction() as txn:
-                        with txn.update_schema(allow_incompatible_changes=True) as update:
-                            apply_schema(update)
-                        txn.set_properties(props)
-                        staged = self._to_dictionary(name, table)
-                        staged.fields = fields
-                        txn.append(
-                            self._arrow(staged, []),
-                            snapshot_properties=_visible_props(author, comment, "schema"),
-                        )
-            except Exception as exc:
-                if _is_access_denied(exc):
-                    raise _forbidden_from(exc) from exc
-                raise
+                    txn.set_properties(props)
+                    staged = self._to_dictionary(name, table)
+                    staged.fields = fields
+                    txn.append(
+                        self._arrow(staged, []),
+                        snapshot_properties=_visible_props(author, comment, "schema"),
+                    )
+
+            self._write(commit)
             committed = self.get_dictionary(name)
             if not self._schema_matches(committed.fields, fields):
                 raise ValidationError(
@@ -1133,19 +1127,29 @@ class IcebergDictionaryStore:
                 "dict.visible": "true",
                 "target_snapshot_id": str(snapshot_id),
             }
-            try:
+            def commit() -> None:
                 with table.transaction() as txn:
-                    with txn.update_schema(allow_incompatible_changes=True) as update:
-                        self._align_schema(update, table.schema(), target_schema)
-                    txn.set_properties({"dict.business-key": json.dumps(business_key)})
+                    try:
+                        with txn.update_schema(allow_incompatible_changes=True) as update:
+                            self._align_schema(update, table.schema(), target_schema)
+                        txn.set_properties({"dict.business-key": json.dumps(business_key)})
+                    except CommitFailedException:
+                        raise
+                    except Exception as exc:
+                        if _is_access_denied(exc):
+                            raise
+                        broken = (
+                            "Transport not open" in str(exc)
+                            or exc.__class__.__name__ == "TTransportException"
+                            or (isinstance(exc, AttributeError) and ("recv" in str(exc) or "settimeout" in str(exc)))
+                        )
+                        if broken:
+                            raise
+                        raise ConflictError("Схему целевого снимка нельзя восстановить") from exc
                     txn.delete(AlwaysTrue(), snapshot_properties={"dict.service": "true"})
                     txn.append(self._arrow_schema(target_schema, restored), snapshot_properties=visible)
-            except CommitFailedException as exc:
-                raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
-            except Exception as exc:
-                if _is_access_denied(exc):
-                    raise _forbidden_from(exc) from exc
-                raise ConflictError("Схему целевого снимка нельзя восстановить") from exc
+
+            self._write(commit)
             table = self._load(name)
             current = table.current_snapshot()
             if current is None:

@@ -148,6 +148,62 @@ class FakeTable:
             raise error
         raise AssertionError("upsert was not expected")
 
+    def transaction(self):
+        table = self
+
+        class _Update:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+            def add_column(self, *args, **kwargs):
+                return None
+
+            def update_column(self, *args, **kwargs):
+                return None
+
+            def make_column_optional(self, *args, **kwargs):
+                return None
+
+            def rename_column(self, *args, **kwargs):
+                return None
+
+            def delete_column(self, *args, **kwargs):
+                return None
+
+            def set_identifier_fields(self, *args, **kwargs):
+                return None
+
+        class _Txn:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exctype, exc, tb):
+                if exctype is None:
+                    error = getattr(table, "_commit_error", None)
+                    if error is not None:
+                        raise error
+                return None
+
+            def update_schema(self, **kwargs):
+                error = getattr(table, "_schema_error", None)
+                if error is not None:
+                    raise error
+                return _Update()
+
+            def set_properties(self, properties):
+                return None
+
+            def append(self, *args, **kwargs):
+                return None
+
+            def delete(self, *args, **kwargs):
+                return None
+
+        return _Txn()
+
 
 def _store(monkeypatch, catalog: FakeCatalog) -> IcebergDictionaryStore:
     monkeypatch.setattr("dict_service.infrastructure.iceberg.load_catalog", lambda *a, **k: catalog)
@@ -522,11 +578,7 @@ def test_schema_save_denial_is_forbidden(monkeypatch):
 
     catalog = FakeCatalog(["dicts"])
     table = FakeTable("dicts", "countries")
-
-    def deny_schema(**kwargs):
-        raise PermissionError("AccessDenied")
-
-    table.update_schema = deny_schema  # type: ignore[method-assign]
+    table._schema_error = PermissionError("AccessDenied")
     catalog.tables["dicts.countries"] = table
     store = _store(monkeypatch, catalog)
     files = TabularFileAdapter()
@@ -556,6 +608,25 @@ def test_schema_save_denial_is_forbidden(monkeypatch):
     assert response.status_code == 403
     assert response.headers["content-type"].startswith("application/problem+json")
     assert response.json()["status"] == 403
+
+
+def test_schema_commit_conflict_is_conflict(monkeypatch):
+    from pyiceberg.exceptions import CommitFailedException
+
+    catalog = FakeCatalog(["dicts"])
+    table = FakeTable("dicts", "countries")
+    table._commit_error = CommitFailedException("conflict")
+    catalog.tables["dicts.countries"] = table
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(ConflictError, match="Конфликт параллельной записи в таблицу Iceberg"):
+        store.update_schema(
+            "countries",
+            [FieldSchema("code", FieldType.STRING, primary_key=True, required=True, field_id=1)],
+            title=None,
+            description=None,
+            author="admin",
+            comment="schema",
+        )
 
 
 def test_purge_denial_after_drop_is_conflict(monkeypatch):

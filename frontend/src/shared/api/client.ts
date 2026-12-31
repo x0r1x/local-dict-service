@@ -310,12 +310,7 @@ export const api = {
   },
   exportRecords: async (name: string, fmt: "csv" | "xlsx") => {
     const path = `/api/v1/dictionaries/${name}/export?fmt=${fmt}`;
-    let response: Response;
-    try {
-      response = await http(path);
-    } catch {
-      throw new Error("Сервис недоступен. Повторите попытку позже.");
-    }
+    const response = await http(path);
     rememberDictionaryEtag(path, response);
     if (!response.ok)
       throw await readError(response, "Не удалось выгрузить файл");

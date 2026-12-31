@@ -1,4 +1,5 @@
 import Keycloak from "keycloak-js";
+import { http } from "@/shared/api/http";
 import type { Me, PublicConfig } from "@/shared/api/types";
 
 let keycloak: Keycloak | null = null;
@@ -14,9 +15,11 @@ export function getPublicConfig() {
 }
 
 export async function initAuth(): Promise<Keycloak> {
-  const config = (await fetch("/api/v1/config").then((response) =>
-    response.json(),
-  )) as PublicConfig;
+  const response = await http("/api/v1/config");
+  if (!response.ok) {
+    throw new Error("Сервис временно недоступен. Повторите попытку.");
+  }
+  const config = (await response.json()) as PublicConfig;
   publicConfig = config;
   businessTimezone = config.business_timezone || "Europe/Moscow";
   keycloak = new Keycloak({
@@ -52,7 +55,7 @@ export async function logout(): Promise<void> {
   if (!keycloak) return;
   const options = { redirectUri: window.location.origin };
   try {
-    await fetch(keycloak.createLogoutUrl(options), {
+    await http(keycloak.createLogoutUrl(options), {
       method: "GET",
       mode: "no-cors",
       credentials: "include",
@@ -64,10 +67,7 @@ export async function logout(): Promise<void> {
 }
 
 export async function loadMe(): Promise<Me> {
-  const token = await getToken();
-  const response = await fetch("/api/v1/me", {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await http("/api/v1/me");
   if (!response.ok) {
     throw new Error("Не удалось получить профиль");
   }

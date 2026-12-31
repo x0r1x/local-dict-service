@@ -374,6 +374,71 @@ test("commit без строк ошибок оставляет import-error", as
   await expect(page.getByText("undefined")).toHaveCount(0);
 });
 
+test("обрыв предпросмотра, проверки и загрузки импорта показывает одно сетевое сообщение", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_impnet");
+  await createDictionary(page, { name, historized: false });
+  const file = writeTemp(`${name}.csv`, "code,name\nN-1,Сеть\n");
+  await page.getByTestId("tab-import").click();
+  await page.getByTestId("import-file").setInputFiles(file);
+
+  await page.route("**/import/preview", (route) => route.abort());
+  await page.getByTestId("import-preview").click();
+  await expect(page.getByTestId("import-error")).toHaveText(
+    "Сервис недоступен. Повторите попытку позже.",
+  );
+  await expect(page.getByTestId("import-preview-rows")).toHaveCount(0);
+  await page.unroute("**/import/preview");
+
+  await previewFile(page, file);
+  await page.route("**/import/validate", (route) => route.abort());
+  await page.getByTestId("import-validate").click();
+  await expect(page.getByTestId("import-error")).toHaveText(
+    "Сервис недоступен. Повторите попытку позже.",
+  );
+  await page.unroute("**/import/validate");
+
+  await page.route("**/import/commit", (route) => route.abort());
+  await page.getByTestId("import-commit").click();
+  await expect(page.getByTestId("import-error")).toHaveText(
+    "Сервис недоступен. Повторите попытку позже.",
+  );
+  await expect(page.getByText("Импорт выполнен")).toHaveCount(0);
+  await page.unroute("**/import/commit");
+});
+
+test("сетевая ошибка импорта проходит axe в обеих темах на 1440 и 390", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_impnetaxe");
+  await createDictionary(page, { name, historized: false });
+  const file = writeTemp(`${name}.csv`, "code,name\nA-1,Сеть\n");
+  await page.getByTestId("tab-import").click();
+  await page.getByTestId("import-file").setInputFiles(file);
+  await page.route("**/import/preview", (route) => route.abort());
+
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.getByTestId("import-preview").click();
+    await expect(page.getByTestId("import-error")).toHaveText(
+      "Сервис недоступен. Повторите попытку позже.",
+    );
+    await chooseTheme(page, "ops");
+    await expectNoCriticalAxe(page);
+    await chooseTheme(page, "dark");
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expectNoCriticalAxe(page);
+    await chooseTheme(page, "ops");
+  }
+  await page.unroute("**/import/preview");
+});
+
 test("на 390 импорт дат показывает проверку и Загрузить", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, "admin", "admin");

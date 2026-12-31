@@ -10,7 +10,7 @@ from dict_service.main import create_app
 def make_client() -> TestClient:
     store = InMemoryDictionaryStore()
     files = TabularFileAdapter()
-    service = DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    service = DictionaryService(store, store, NoOpQueryEngine(), files, files)
     validator = FakeTokenValidator(
         {
             "admin-token": {

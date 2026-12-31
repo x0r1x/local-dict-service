@@ -13,7 +13,7 @@ VIEWER = Principal("viewer", AppRole.VIEWER, {"preferred_username": "viewer"})
 def make_service() -> DictionaryService:
     store = InMemoryDictionaryStore()
     files = TabularFileAdapter()
-    return DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    return DictionaryService(store, store, NoOpQueryEngine(), files, files)
 
 
 def test_create_crud_and_history() -> None:
@@ -63,7 +63,7 @@ class RecordingQueryEngine:
 def make_schema_service(schemas: list[str], engine: RecordingQueryEngine | None = None) -> DictionaryService:
     store = InMemoryDictionaryStore(schemas=schemas)
     files = TabularFileAdapter()
-    return DictionaryService(store, store, engine or NoOpQueryEngine(), files, files, "dicts")
+    return DictionaryService(store, store, engine or NoOpQueryEngine(), files, files)
 
 
 def test_list_schemas_requires_create_permission() -> None:

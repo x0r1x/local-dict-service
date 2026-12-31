@@ -48,7 +48,6 @@ class DictionaryService:
         query_engine: QueryEngine,
         importer: FileImporter,
         exporter: FileExporter,
-        namespace: str = "",
         business_timezone: str = "Europe/Moscow",
     ) -> None:
         self._repository = repository
@@ -56,7 +55,6 @@ class DictionaryService:
         self._query_engine = query_engine
         self._importer = importer
         self._exporter = exporter
-        self._namespace = namespace
         self._business_timezone = business_timezone
 
     def _ensure(self, principal: Principal, permission: Permission) -> None:

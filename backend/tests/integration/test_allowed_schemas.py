@@ -43,7 +43,7 @@ def _service() -> DictionaryService:
     settings = _service_settings()
     store = IcebergDictionaryStore(settings)
     files = TabularFileAdapter()
-    return DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    return DictionaryService(store, store, NoOpQueryEngine(), files, files)
 
 
 def _s3(access_key: str, secret_key: str):

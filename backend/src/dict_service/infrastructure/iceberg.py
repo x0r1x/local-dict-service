@@ -593,9 +593,11 @@ class IcebergDictionaryStore:
                 raise
             try:
                 self._purge_location(name, location)
+            except ConflictError:
+                raise
             except Exception as exc:
                 if _is_access_denied(exc):
-                    raise _forbidden_from(exc, schema) from exc
+                    raise ConflictError("Не удалось очистить объекты таблицы в MinIO") from exc
                 raise
 
     def _schema_matches(self, actual: list[FieldSchema], expected: list[FieldSchema]) -> bool:
@@ -654,26 +656,31 @@ class IcebergDictionaryStore:
                 if any(any(part is None for part in key) for key in keys) or len(keys) != len(set(keys)):
                     raise ValidationError("Новый первичный ключ должен быть заполнен и уникален в текущих данных")
 
-            with table.update_schema(allow_incompatible_changes=True) as update:
-                for field in fields:
-                    previous = previous_field(field)
-                    if previous is None:
-                        update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
-                        continue
-                    # Updates address the current schema name; rename happens after them.
-                    if (previous.doc or "") != (field.description or ""):
-                        update.update_column(previous.name, doc=field.description or "")
-                    previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
-                    if previous_type and previous_type != field.type:
-                        update.update_column(previous.name, field_type=TYPE_MAP[field.type]())
-                    if previous.required and not field.required:
-                        update.make_column_optional(previous.name)
-                    if previous.name != field.name:
-                        update.rename_column(previous.name, field.name)
-                update.set_identifier_fields(*requested_pk)
-                for field in current_fields:
-                    if field.field_id not in matched_ids:
-                        update.delete_column(field.name)
+            try:
+                with table.update_schema(allow_incompatible_changes=True) as update:
+                    for field in fields:
+                        previous = previous_field(field)
+                        if previous is None:
+                            update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
+                            continue
+                        # Updates address the current schema name; rename happens after them.
+                        if (previous.doc or "") != (field.description or ""):
+                            update.update_column(previous.name, doc=field.description or "")
+                        previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
+                        if previous_type and previous_type != field.type:
+                            update.update_column(previous.name, field_type=TYPE_MAP[field.type]())
+                        if previous.required and not field.required:
+                            update.make_column_optional(previous.name)
+                        if previous.name != field.name:
+                            update.rename_column(previous.name, field.name)
+                    update.set_identifier_fields(*requested_pk)
+                    for field in current_fields:
+                        if field.field_id not in matched_ids:
+                            update.delete_column(field.name)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
 
             table = self._load(name)
             props = {UNIQUE_PROP: json.dumps(_unique_names(fields))}
@@ -681,8 +688,13 @@ class IcebergDictionaryStore:
                 props["dict.title"] = title
             if description is not None:
                 props["dict.description"] = description
-            with table.transaction() as txn:
-                txn.set_properties(props)
+            try:
+                with table.transaction() as txn:
+                    txn.set_properties(props)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
             table = self._load(name)
             dictionary = self._to_dictionary(name, table)
             self._write(
@@ -969,13 +981,24 @@ class IcebergDictionaryStore:
             if snapshot.snapshot_id in seen or snapshot.parent_snapshot_id is None:
                 return False
             seen.add(snapshot.snapshot_id)
-            snapshot = table.snapshot_by_id(snapshot.parent_snapshot_id)
+            try:
+                snapshot = table.snapshot_by_id(snapshot.parent_snapshot_id)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
         return False
 
     def rollback(self, name: str, snapshot_id: int, *, author: str, comment: str) -> SnapshotInfo:
         with self._lock(name):
             table = self._load(name)
-            if table.snapshot_by_id(snapshot_id) is None:
+            try:
+                snapshot = table.snapshot_by_id(snapshot_id)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
+            if snapshot is None:
                 raise NotFoundError("Снимок не найден")
             current = table.current_snapshot()
             if current is not None and current.snapshot_id == snapshot_id:

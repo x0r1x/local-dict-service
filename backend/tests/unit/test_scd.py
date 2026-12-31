@@ -12,7 +12,7 @@ ADMIN = Principal("admin", AppRole.ADMIN, {"preferred_username": "admin"})
 def make_service() -> DictionaryService:
     store = InMemoryDictionaryStore()
     files = TabularFileAdapter()
-    return DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    return DictionaryService(store, store, NoOpQueryEngine(), files, files)
 
 
 def test_scd2_update_backdate_delete_and_as_of() -> None:

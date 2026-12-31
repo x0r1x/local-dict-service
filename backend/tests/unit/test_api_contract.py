@@ -13,7 +13,7 @@ from dict_service.main import create_app
 def make_client(store: InMemoryDictionaryStore | None = None) -> TestClient:
     store = store or InMemoryDictionaryStore()
     files = TabularFileAdapter()
-    service = DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    service = DictionaryService(store, store, NoOpQueryEngine(), files, files)
     validator = FakeTokenValidator(
         {
             "admin-token": {"preferred_username": "admin", "realm_access": {"roles": ["admin"]}},

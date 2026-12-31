@@ -6,7 +6,7 @@ from pyiceberg.exceptions import NoSuchTableError
 
 from dict_service.application.services import DictionaryService
 from dict_service.config import Settings
-from dict_service.domain.errors import ForbiddenError, ValidationError
+from dict_service.domain.errors import ConflictError, ForbiddenError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType, Principal
 from dict_service.domain.permissions import AppRole
 from dict_service.infrastructure.files import TabularFileAdapter
@@ -302,7 +302,7 @@ def test_create_database_lives_only_in_hive_init():
 def test_seed_without_dicts_does_not_create_schema_or_tables():
     store = InMemoryDictionaryStore(schemas=["ops"])
     files = TabularFileAdapter()
-    service = DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    service = DictionaryService(store, store, NoOpQueryEngine(), files, files)
     seed_demo(service)
     assert store.list_allowed_schemas() == ["ops"]
     assert store.list_dictionaries() == []
@@ -311,7 +311,7 @@ def test_seed_without_dicts_does_not_create_schema_or_tables():
 def test_seed_writes_demo_into_dicts_when_present():
     store = InMemoryDictionaryStore(schemas=["default", "dicts", "ops"])
     files = TabularFileAdapter()
-    service = DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    service = DictionaryService(store, store, NoOpQueryEngine(), files, files)
     seed_demo(service)
     countries = store.get_dictionary("countries")
     assert countries.schema == "dicts"
@@ -512,6 +512,78 @@ def test_settings_default_to_dict_service_keys():
     settings = Settings()
     assert settings.s3_access_key == "dict-service"
     assert settings.s3_secret_key == "dict-service-secret"
+
+
+def test_schema_save_denial_is_forbidden(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from dict_service.infrastructure.keycloak import FakeTokenValidator
+    from dict_service.main import create_app
+
+    catalog = FakeCatalog(["dicts"])
+    table = FakeTable("dicts", "countries")
+
+    def deny_schema(**kwargs):
+        raise PermissionError("AccessDenied")
+
+    table.update_schema = deny_schema  # type: ignore[method-assign]
+    catalog.tables["dicts.countries"] = table
+    store = _store(monkeypatch, catalog)
+    files = TabularFileAdapter()
+    service = DictionaryService(store, store, NoOpQueryEngine(), files, files)
+    with pytest.raises(ForbiddenError):
+        store.update_schema(
+            "countries",
+            [FieldSchema("code", FieldType.STRING, primary_key=True, required=True, field_id=1)],
+            title=None,
+            description=None,
+            author="admin",
+            comment="schema",
+        )
+    client = TestClient(
+        create_app(
+            dictionary_service=service,
+            identity_provider=FakeTokenValidator(
+                {"admin-token": {"preferred_username": "admin", "realm_access": {"roles": ["admin"]}}}
+            ),
+        )
+    )
+    response = client.put(
+        "/api/v1/dictionaries/countries/schema",
+        headers={"Authorization": "Bearer admin-token", "If-Match": '"0"'},
+        json={"fields": [{"name": "code", "type": "string", "primary_key": True, "required": True, "field_id": 1}]},
+    )
+    assert response.status_code == 403
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.json()["status"] == 403
+
+
+def test_purge_denial_after_drop_is_conflict(monkeypatch):
+    catalog = FakeCatalog(["dicts"])
+    catalog.tables["dicts.countries"] = FakeTable("dicts", "countries")
+    store = _store(monkeypatch, catalog)
+
+    def deny_purge(name, location):
+        raise PermissionError("AccessDenied")
+
+    store._purge_location = deny_purge  # type: ignore[method-assign]
+    with pytest.raises(ConflictError):
+        store.delete_dictionary("countries")
+    assert "dicts.countries" not in catalog.tables
+
+
+def test_rollback_snapshot_read_denial_is_forbidden(monkeypatch):
+    catalog = FakeCatalog(["dicts"])
+    table = FakeTable("dicts", "countries")
+
+    def deny_snapshot(snapshot_id):
+        raise PermissionError("AccessDenied")
+
+    table.snapshot_by_id = deny_snapshot  # type: ignore[method-assign]
+    catalog.tables["dicts.countries"] = table
+    store = _store(monkeypatch, catalog)
+    with pytest.raises(ForbiddenError):
+        store.rollback("countries", 1, author="admin", comment="rollback")
 
 
 def test_schema_without_property_comes_from_catalog_identifier(monkeypatch):

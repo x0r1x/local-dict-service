@@ -1,12 +1,24 @@
+import { Copy } from "lucide-react";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { api } from "../../shared/api/client";
 import type { DiffResult, Me, Snapshot } from "../../shared/api/types";
+import { getBusinessTimezone } from "../../shared/auth/session";
+import { copyText } from "../../shared/lib/clipboard";
+import { formatBusinessMoment } from "../../shared/lib/datetime";
 import { can } from "../../shared/lib/permissions";
+import {
+  formatRelativeTime,
+  operationLabel,
+  shortSnapshotId,
+  visibleSnapshots,
+} from "../../shared/lib/snapshots";
 import { Badge } from "../../shared/ui/badge";
 import { Button } from "../../shared/ui/button";
 import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
 import { DisabledHint } from "../../shared/ui/disabled-hint";
 import { FieldSelect } from "../../shared/ui/field-select";
+import { Input } from "../../shared/ui/input";
 import {
   Table,
   TableBody,
@@ -15,6 +27,19 @@ import {
   TableHeader,
   TableRow,
 } from "../../shared/ui/table";
+
+function useWideHistory() {
+  const [wide, setWide] = useState(
+    () => window.matchMedia("(min-width: 768px)").matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 768px)");
+    const onChange = () => setWide(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+  return wide;
+}
 
 export function HistoryPanel({
   name,
@@ -29,16 +54,23 @@ export function HistoryPanel({
   active?: boolean;
   onTravel: (snapshotId: string | null) => void;
 }) {
+  const timeZone = getBusinessTimezone();
+  const wide = useWideHistory();
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
   const [diff, setDiff] = useState<DiffResult | null>(null);
   const [error, setError] = useState("");
   const [rollbackId, setRollbackId] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState("");
+  const [fallbackId, setFallbackId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  const snapshotLocked = Boolean(snapshotId);
+  const canRollback = can(me.permissions, "dict.rollback");
 
   async function load() {
     try {
-      const items = await api.listSnapshots(name);
+      const items = visibleSnapshots(await api.listSnapshots(name));
       // shortcut: пустой ответ не стирает уже показанный список, иначе e2e с route [] теряет «Открыть»
       setSnapshots((current) =>
         items.length === 0 && current.length > 0 ? current : items,
@@ -52,6 +84,8 @@ export function HistoryPanel({
   useEffect(() => {
     setSnapshots([]);
     setError("");
+    setCopyStatus("");
+    setFallbackId(null);
   }, [name]);
 
   useEffect(() => {
@@ -59,68 +93,215 @@ export function HistoryPanel({
     load().catch((err: Error) => setError(err.message));
   }, [name, active]);
 
+  useEffect(() => {
+    if (!active) return;
+    const tick = () => setNow(new Date());
+    tick();
+    const timer = window.setInterval(tick, 60_000);
+    const onFocus = () => tick();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [active]);
+
+  async function copyId(id: string) {
+    const ok = await copyText(id);
+    if (ok) {
+      setFallbackId(null);
+      setCopyStatus("");
+      requestAnimationFrame(() => setCopyStatus("ID скопирован"));
+    } else {
+      toast.error("Не удалось скопировать ID");
+      setFallbackId(id);
+    }
+  }
+
   const snapshotOptions = snapshots.map((item) => ({
     value: item.snapshot_id,
     label: item.snapshot_id,
   }));
+  const rollbackTarget = snapshots.find(
+    (item) => item.snapshot_id === rollbackId,
+  );
+
+  function moment(item: Snapshot) {
+    return formatBusinessMoment(item.timestamp, timeZone);
+  }
+
+  function copyButton(item: Snapshot, testId: string) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        data-testid={testId}
+        aria-label="Скопировать ID"
+        onClick={() => copyId(item.snapshot_id)}
+      >
+        <Copy />
+      </Button>
+    );
+  }
+
+  function rollbackButton(item: Snapshot, testId: string) {
+    if (!canRollback || item.is_current) return null;
+    return (
+      <DisabledHint disabled={snapshotLocked} action="Откатить">
+        <Button
+          variant="outline"
+          data-testid={testId}
+          disabled={snapshotLocked}
+          onClick={() => setRollbackId(item.snapshot_id)}
+        >
+          Откатить
+        </Button>
+      </DisabledHint>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">
+      <div
+        data-testid="snapshot-copy-status"
+        role="status"
+        aria-live="polite"
+        className="sr-only"
+      >
+        {copyStatus}
+      </div>
       {error && (
         <div className="text-destructive" data-testid="history-error">
           {error}
         </div>
       )}
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Снимок</TableHead>
-            <TableHead>Когда</TableHead>
-            <TableHead>Кто</TableHead>
-            <TableHead>Что</TableHead>
-            <TableHead></TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {snapshots.map((item) => (
-            <TableRow key={item.snapshot_id}>
-              <TableCell>
-                {item.snapshot_id} {item.is_current && <Badge>текущий</Badge>}
-              </TableCell>
-              <TableCell>
-                {new Date(item.timestamp).toLocaleString("ru-RU")}
-              </TableCell>
-              <TableCell>{item.author || "—"}</TableCell>
-              <TableCell>{item.comment || item.operation}</TableCell>
-              <TableCell>
-                <div className="flex gap-2">
-                  <Button
-                    variant="secondary"
-                    data-testid="snapshot-open"
-                    onClick={() => onTravel(item.snapshot_id)}
-                  >
-                    Открыть
-                  </Button>
-                  {can(me.permissions, "dict.rollback") && !item.is_current && (
-                    <DisabledHint
-                      disabled={Boolean(snapshotId)}
-                      action="Откатить"
-                    >
-                      <Button
-                        data-testid="snapshot-rollback"
-                        disabled={Boolean(snapshotId)}
-                        onClick={() => setRollbackId(item.snapshot_id)}
-                      >
-                        Откатить
-                      </Button>
-                    </DisabledHint>
-                  )}
-                </div>
-              </TableCell>
+      {fallbackId && (
+        <Input
+          data-testid="snapshot-id-fallback"
+          readOnly
+          value={fallbackId}
+          aria-label="Полный ID снимка"
+          onFocus={(event) => event.currentTarget.select()}
+        />
+      )}
+      {wide ? (
+        <Table data-testid="history-table">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Когда</TableHead>
+              <TableHead>Операция</TableHead>
+              <TableHead>Кто</TableHead>
+              <TableHead>Комментарий</TableHead>
+              <TableHead>ID снимка</TableHead>
+              <TableHead></TableHead>
             </TableRow>
+          </TableHeader>
+          <TableBody>
+            {snapshots.map((item) => (
+              <TableRow key={item.snapshot_id}>
+                <TableCell>
+                  <div className="flex flex-col">
+                    <span className="flex items-center gap-2 font-medium whitespace-nowrap">
+                      {moment(item)}
+                      {item.is_current && <Badge>Текущий</Badge>}
+                    </span>
+                    <span
+                      className="text-xs text-muted-foreground"
+                      data-testid="snapshot-relative"
+                    >
+                      {formatRelativeTime(item.timestamp, now)}
+                    </span>
+                  </div>
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  {operationLabel(item, snapshots)}
+                </TableCell>
+                <TableCell>{item.author || "—"}</TableCell>
+                <TableCell className="text-muted-foreground">
+                  {item.comment || "—"}
+                </TableCell>
+                <TableCell>
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className="font-mono text-xs text-muted-foreground"
+                      data-testid="snapshot-id"
+                    >
+                      {shortSnapshotId(item.snapshot_id)}
+                    </span>
+                    {copyButton(item, "snapshot-copy")}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="secondary"
+                      data-testid="snapshot-open"
+                      onClick={() => onTravel(item.snapshot_id)}
+                    >
+                      Открыть
+                    </Button>
+                    {rollbackButton(item, "snapshot-rollback")}
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {snapshots.map((item) => (
+            <article
+              key={item.snapshot_id}
+              data-testid="history-card"
+              className="flex flex-col gap-2 rounded-xl bg-card p-3 ring-1 ring-foreground/10"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{moment(item)}</span>
+                {item.is_current && <Badge>Текущий</Badge>}
+              </div>
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="snapshot-relative"
+              >
+                {formatRelativeTime(item.timestamp, now)}
+              </span>
+              <div className="text-sm">{operationLabel(item, snapshots)}</div>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                <dt className="text-muted-foreground">Кто</dt>
+                <dd>{item.author || "—"}</dd>
+                <dt className="text-muted-foreground">Комментарий</dt>
+                <dd>{item.comment || "—"}</dd>
+                <dt className="text-muted-foreground">ID снимка</dt>
+                <dd className="inline-flex items-center gap-1">
+                  <span
+                    className="font-mono text-xs text-muted-foreground"
+                    data-testid="snapshot-id"
+                  >
+                    {shortSnapshotId(item.snapshot_id)}
+                  </span>
+                  {copyButton(item, "snapshot-copy-mobile")}
+                </dd>
+              </dl>
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  data-testid="snapshot-open"
+                  onClick={() => onTravel(item.snapshot_id)}
+                >
+                  Открыть
+                </Button>
+                {rollbackButton(item, "snapshot-rollback-mobile")}
+              </div>
+            </article>
           ))}
-        </TableBody>
-      </Table>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <FieldSelect
           testId="diff-left"
@@ -192,8 +373,14 @@ export function HistoryPanel({
       )}
       <ConfirmDialog
         open={rollbackId !== null}
-        title="Откатить к этому снимку?"
-        description="Текущее состояние таблицы будет заменено выбранным снимком."
+        title={
+          rollbackTarget
+            ? `Откатить к состоянию на ${moment(rollbackTarget)} (${timeZone})?`
+            : "Откатить к снимку?"
+        }
+        description="Текущее состояние таблицы будет заменено выбранным снимком. Текущие данные сохранятся в истории снимков."
+        confirmLabel="Откатить"
+        stackedActions
         onCancel={() => setRollbackId(null)}
         onConfirm={() => {
           const id = rollbackId;

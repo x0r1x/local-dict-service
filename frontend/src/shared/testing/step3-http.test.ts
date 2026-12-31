@@ -43,10 +43,10 @@ describe("шаг 3: единый HTTP-клиент и ошибки", () => {
     ).toBe(true);
   });
 
-  it("держит errors у ApiError как unknown до шага 6", () => {
+  it("держит errors у ApiError как ApiFieldError[] | null после шага 6", () => {
     const source = readFrontend("src/shared/api/apiError.ts");
-    expect(source).toMatch(/errors:\s*unknown/);
-    expect(source).not.toMatch(/errors:\s*ApiFieldError\[\]\s*\|\s*null/);
+    expect(source).toMatch(/errors:\s*ApiFieldError\[\]\s*\|\s*null/);
+    expect(source).not.toMatch(/errors:\s*unknown/);
   });
 
   it("проводит импорт, экспорт, commit и preview через http.ts", () => {

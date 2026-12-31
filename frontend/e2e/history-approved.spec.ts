@@ -210,6 +210,7 @@ test("нет clipboard: запасной путь", async ({ page, context }) =>
     Object.defineProperty(navigator, "clipboard", { value: undefined });
   });
   await page.reload();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
   await openDictionary(page, name);
   await openHistory(page);
   const snapshots = await listSnapshots(name);
@@ -228,6 +229,7 @@ test("оба способа копирования недоступны", async 
     document.execCommand = () => false;
   });
   await page.reload();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
   await openDictionary(page, name);
   await openHistory(page);
   await page.getByTestId("snapshot-copy").first().click();
@@ -282,14 +284,59 @@ test("операции, автор и комментарий видны в ис�
   expect(snapshots.some((item) => item.comment === "добавление")).toBeTruthy();
 });
 
-test("удаление последней записи без append подписано Удаление записей", async ({
+function isServiceStep(items: SnapshotRow[], snapshot: SnapshotRow) {
+  if (snapshot.summary.operation !== "delete") return false;
+  if (snapshot.summary["total-records"] !== "0") return false;
+  return items.some(
+    (child) =>
+      child.parent_id === snapshot.snapshot_id &&
+      child.summary.operation === "append" &&
+      child.author === snapshot.author &&
+      child.comment === snapshot.comment,
+  );
+}
+
+test("удаление последней записи с append-потомком подписано Служебный шаг записи", async ({
   page,
 }) => {
-  await seedHistory(page);
+  const name = await seedHistory(page);
   await clickRowAction(page, "record-delete");
   await page.getByTestId("delete-key").fill("H-1");
   await confirmAction(page, true);
   await expect(page.getByTestId("records-table")).not.toContainText("H-1");
+  const snapshots = await listSnapshots(name);
+  const serviceStep = snapshots.find((item) => isServiceStep(snapshots, item));
+  expect(serviceStep).toBeTruthy();
+  await openHistory(page);
+  await expect(page.getByTestId("history-table")).toContainText(
+    "Служебный шаг записи",
+  );
+  await expect(page.getByTestId("history-table")).not.toContainText(
+    "Удаление записей",
+  );
+});
+
+test("удаление последней записи без append подписано Удаление записей", async ({
+  page,
+}) => {
+  const name = await seedHistory(page);
+  await fulfillSnapshots(page, name, (items) => {
+    const current = items.find((item) => item.is_current) ?? items[0];
+    const userDelete: SnapshotRow = {
+      snapshot_id: "user-delete-no-append",
+      parent_id: current?.snapshot_id ?? null,
+      timestamp: new Date().toISOString(),
+      operation: "delete",
+      author: current?.author ?? "admin",
+      comment: "удаление",
+      summary: { operation: "delete", "total-records": "0" },
+      is_current: true,
+    };
+    return [
+      userDelete,
+      ...items.map((item) => ({ ...item, is_current: false })),
+    ];
+  });
   await openHistory(page);
   await expect(page.getByTestId("history-table")).toContainText(
     "Удаление записей",
@@ -346,9 +393,9 @@ test("служебный шаг записи подписан, dict.service ск
     "service-hidden",
   );
   await page.getByTestId("diff-left").click();
-  await expect(page.locator('[role="option"]')).not.toContainText(
-    "service-hidden",
-  );
+  await expect(
+    page.locator('[role="option"]').filter({ hasText: "service-hidden" }),
+  ).toHaveCount(0);
   await page.keyboard.press("Escape");
 });
 
@@ -414,10 +461,22 @@ test("откат контурный, диалог с датой timestamp", asyn
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("H-2");
   const snapshots = await listSnapshots(name);
-  const previous = snapshots.find((item) => !item.is_current);
-  expect(previous).toBeTruthy();
+  const target = snapshots.find(
+    (item) => !item.is_current && item.summary?.["total-records"] === "1",
+  );
+  expect(target).toBeTruthy();
+  const intermediate = snapshots.find((item) => !item.is_current);
+  expect(intermediate).toBeTruthy();
+  expect(intermediate!.snapshot_id).not.toBe(target!.snapshot_id);
   await openHistory(page);
-  const rollback = page.getByTestId("snapshot-rollback").first();
+  await expect(page.getByTestId("history-table")).toContainText(
+    intermediate!.snapshot_id.slice(-6),
+  );
+  const targetRow = page
+    .getByTestId("history-table")
+    .getByRole("row")
+    .filter({ hasText: target!.snapshot_id.slice(-6) });
+  const rollback = targetRow.getByTestId("snapshot-rollback");
   await expect(rollback).toBeVisible();
   await expect(rollback).toHaveAttribute("data-variant", "outline");
   await expect(
@@ -428,7 +487,7 @@ test("откат контурный, диалог с датой timestamp", asyn
       .getByTestId("snapshot-rollback"),
   ).toHaveCount(0);
   await rollback.click();
-  const formatted = formatBusinessMoment(previous!.timestamp, ZONE);
+  const formatted = formatBusinessMoment(target!.timestamp, ZONE);
   await expect(page.getByRole("alertdialog")).toContainText(
     `Откатить к состоянию на ${formatted} (${ZONE})?`,
   );
@@ -444,7 +503,7 @@ test("откат контурный, диалог с датой timestamp", asyn
   expect(accept!.y).toBeLessThan(cancel!.y);
   await confirmAction(page, false);
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  await page.getByTestId("snapshot-rollback").first().click();
+  await targetRow.getByTestId("snapshot-rollback").click();
   await confirmAction(page, true);
   await page.getByTestId("tab-records").click();
   await expect(page.getByTestId("page-status")).toContainText("1 записей");

@@ -438,4 +438,131 @@ describe("шаг 7: записи, placeholder и ETag", () => {
     expect(screen.queryByTestId("records-table")).not.toHaveTextContent("N1");
     releaseSave?.();
   });
+
+  it("обрыв истории по дням оставляет прошлые версии в панели", async () => {
+    const historized: Dictionary = {
+      ...dictionary,
+      name: "products",
+      qualified_name: "dicts.products",
+      title: "Товары",
+      historized: true,
+      fields: [
+        {
+          name: "sku",
+          type: "string",
+          required: true,
+          primary_key: true,
+          unique: true,
+          description: "Ключ",
+          system: false,
+        },
+        {
+          name: "title",
+          type: "string",
+          required: true,
+          primary_key: false,
+          unique: false,
+          description: "Название",
+          system: false,
+        },
+        {
+          name: "valid_from_dttm",
+          type: "timestamp",
+          required: false,
+          primary_key: false,
+          unique: false,
+          description: "",
+          system: true,
+        },
+        {
+          name: "valid_to_dttm",
+          type: "timestamp",
+          required: false,
+          primary_key: false,
+          unique: false,
+          description: "",
+          system: true,
+        },
+      ],
+    };
+    let dayCalls = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/dictionaries/products") {
+          return jsonResponse(historized, { etag: '"1"' });
+        }
+        if (url.includes("/records?")) {
+          return jsonResponse({
+            items: [
+              {
+                sku: "A-1",
+                title: "Ставка 4",
+                valid_from_dttm: "2024-01-01T00:00:00Z",
+                valid_to_dttm: "9999-12-31T23:59:59Z",
+              },
+            ],
+            total: 1,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (url.includes("/records/history")) {
+          if (url.includes("granularity=day")) {
+            dayCalls += 1;
+            if (dayCalls === 1) throw new TypeError("Failed to fetch");
+            return jsonResponse([
+              {
+                day: "2024-06-10",
+                record: {
+                  sku: "A-1",
+                  title: "Ставка 4",
+                  valid_from_dttm: "2024-01-01T00:00:00Z",
+                  valid_to_dttm: "9999-12-31T23:59:59Z",
+                },
+              },
+            ]);
+          }
+          return jsonResponse([
+            {
+              sku: "A-1",
+              title: "Ставка 4",
+              valid_from_dttm: "2024-01-01T00:00:00Z",
+              valid_to_dttm: "9999-12-31T23:59:59Z",
+            },
+          ]);
+        }
+        return jsonResponse({ detail: `unexpected ${url}` }, { status: 500 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel dictionary={historized} me={me} snapshotId={null} />,
+    );
+    expect(await screen.findByText("Ставка 4")).toBeInTheDocument();
+    await user.click(screen.getByTestId("record-actions"));
+    await user.click(screen.getByTestId("record-versions"));
+    expect(await screen.findByTestId("record-history")).toHaveTextContent(
+      "Ставка 4",
+    );
+
+    await user.click(screen.getByTestId("history-by-day"));
+    expect(await screen.findByTestId("record-history")).toHaveTextContent(
+      "Сервис недоступен",
+    );
+    expect(screen.getByTestId("record-history")).toHaveTextContent("Ставка 4");
+
+    await user.click(screen.getByTestId("history-by-day"));
+    await waitFor(() => {
+      expect(screen.getByTestId("record-history")).toHaveTextContent(
+        "Ставка 4",
+      );
+      expect(screen.getByTestId("record-history")).not.toHaveTextContent(
+        "Сервис недоступен",
+      );
+    });
+  });
 });

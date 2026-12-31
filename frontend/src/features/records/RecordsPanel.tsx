@@ -115,6 +115,9 @@ export function RecordsPanel({
   const [asOfDate, setAsOfDate] = useState("");
   const [asOfDttm, setAsOfDttm] = useState("");
   const [historyMode, setHistoryMode] = useState<"version" | "day">("version");
+  const [historyRequestMode, setHistoryRequestMode] = useState<
+    "version" | "day"
+  >("version");
   const [historyKey, setHistoryKey] = useState<Record<string, string> | null>(
     null,
   );
@@ -379,6 +382,7 @@ export function RecordsPanel({
   function closeHistory() {
     setHistoryKey(null);
     setHistoryMode("version");
+    setHistoryRequestMode("version");
   }
   function loadHistory(
     key: Record<string, string>,
@@ -386,10 +390,10 @@ export function RecordsPanel({
   ) {
     const sameKey =
       historyKey !== null &&
-      historyMode === granularity &&
+      historyRequestMode === granularity &&
       JSON.stringify(historyKey) === JSON.stringify(key);
     setHistoryKey(key);
-    setHistoryMode(granularity);
+    setHistoryRequestMode(granularity);
     if (sameKey) {
       void queryClient.refetchQueries({
         queryKey: queryKeys.recordHistory(
@@ -445,10 +449,12 @@ export function RecordsPanel({
   const historyQuery = useQuery({
     queryKey: queryKeys.recordHistory(
       dictionary.name,
-      historyKey ? `${historyMode}:${Object.values(historyKey).join("/")}` : "",
+      historyKey
+        ? `${historyRequestMode}:${Object.values(historyKey).join("/")}`
+        : "",
     ),
     queryFn: () =>
-      fetchRecordHistory(dictionary.name, historyKey ?? {}, historyMode),
+      fetchRecordHistory(dictionary.name, historyKey ?? {}, historyRequestMode),
     enabled: historyKey !== null,
     placeholderData: keepPreviousData,
   });
@@ -465,6 +471,13 @@ export function RecordsPanel({
     heldHistory !== historyQuery.data
   ) {
     setHeldHistory(historyQuery.data);
+  }
+  if (
+    historyQuery.isSuccess &&
+    !historyQuery.isPlaceholderData &&
+    historyMode !== historyRequestMode
+  ) {
+    setHistoryMode(historyRequestMode);
   }
   if (!historyKey && heldHistory !== null) {
     setHeldHistory(null);

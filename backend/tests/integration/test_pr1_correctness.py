@@ -267,8 +267,8 @@ def test_iceberg_as_of_skips_service_snapshot(service: DictionaryService) -> Non
     try:
         service.insert_record(ADMIN, name, {"code": "RU", "name": "Россия"}, "insert")
         ancestor_id = service.get_dictionary(ADMIN, name).current_snapshot_id
-        user_rows = service._repository.get_all_records(name)
         service.update_record(ADMIN, name, {"code": "RU"}, {"code": "RU", "name": "РФ"}, "update")
+        updated_rows = service._repository.get_all_records(name)
         service.rollback(ADMIN, name, ancestor_id, "back")
         catalog = _catalog_snapshots(service, name)
         service_snaps = []
@@ -281,15 +281,18 @@ def test_iceberg_as_of_skips_service_snapshot(service: DictionaryService) -> Non
             if str(merged.get("dict.service")) == "true":
                 service_snaps.append(snapshot)
         assert service_snaps, "откат должен оставить промежуточный служебный снимок"
-        service_time = datetime.fromtimestamp(service_snaps[0].timestamp_ms / 1000, tz=UTC)
+        service_snap = max(service_snaps, key=lambda item: item.timestamp_ms)
+        service_time = datetime.fromtimestamp(service_snap.timestamp_ms / 1000, tz=UTC)
         rows = store.get_all_records(name, as_of=service_time)
-        assert rows == user_rows
+        assert rows
+        assert rows == updated_rows
+        assert next(row for row in rows if row["code"] == "RU")["name"] == "РФ"
         visible_ids = {item.snapshot_id for item in service.list_snapshots(ADMIN, name)}
-        assert service_snaps[0].snapshot_id not in visible_ids
+        assert service_snap.snapshot_id not in visible_ids
         with pytest.raises(NotFoundError):
-            store.get_all_records(name, snapshot_id=service_snaps[0].snapshot_id)
+            store.get_all_records(name, snapshot_id=service_snap.snapshot_id)
         with pytest.raises(NotFoundError):
-            service.rollback(ADMIN, name, service_snaps[0].snapshot_id, "service")
+            service.rollback(ADMIN, name, service_snap.snapshot_id, "service")
     finally:
         _drop(service, name)
 

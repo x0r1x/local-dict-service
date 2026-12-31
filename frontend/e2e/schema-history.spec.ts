@@ -161,7 +161,7 @@ test("обрыв сохранения схемы SCD2 и отказ для ре�
   await expect(page.getByTestId("save-schema")).toHaveCount(0);
 });
 
-test("снимок не предок отклоняется, одинаковые снимки дают пустой diff", async ({
+test("повторный откат к сохранённому снимку проходит, одинаковые снимки дают пустой diff", async ({
   page,
 }) => {
   await login(page, "admin", "admin");
@@ -203,13 +203,40 @@ test("снимок не предок отклоняется, одинаковы�
     .filter({ hasText: "создание таблицы" })
     .getByTestId("snapshot-rollback")
     .click();
+  const firstRollback = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/dictionaries/${name}/rollback`) &&
+      response.request().method() === "POST",
+  );
   await confirmAction(page, true);
+  expect((await firstRollback).ok()).toBeTruthy();
   await expect(page.getByText("текущий")).toBeVisible();
+  await expect(
+    page
+      .getByTestId("history-table")
+      .getByRole("row")
+      .filter({ hasText: "Текущий" })
+      .getByTestId("snapshot-rollback"),
+  ).toHaveCount(0);
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByTestId("page-status")).toContainText("0 записей");
+  await page.getByTestId("tab-history").click();
   await page
     .getByRole("row")
     .filter({ hasText: "добавление" })
     .getByTestId("snapshot-rollback")
     .click();
+  const secondRollback = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/dictionaries/${name}/rollback`) &&
+      response.request().method() === "POST",
+  );
   await confirmAction(page, true);
-  await expect(page.getByTestId("history-error")).toContainText("предку");
+  expect((await secondRollback).ok()).toBeTruthy();
+  await expect(page.getByTestId("history-error")).toHaveCount(0);
+  await expect(page.getByText("текущий")).toBeVisible();
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByTestId("page-status")).toContainText("1 записей");
+  await expect(page.getByTestId("records-table")).toContainText("A-1");
+  await expect(page.getByTestId("records-table")).toContainText("Данные");
 });

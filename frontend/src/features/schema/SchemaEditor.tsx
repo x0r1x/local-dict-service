@@ -1,9 +1,9 @@
-import type { FieldSchema, FieldType } from "../../shared/api/types";
-import { emptyField } from "../../pages/WorkspacePage";
-import { Button } from "../../shared/ui/button";
-import { Checkbox } from "../../shared/ui/checkbox";
-import { FieldSelect } from "../../shared/ui/field-select";
-import { Input } from "../../shared/ui/input";
+import type { FieldSchema, FieldType } from "@/shared/api/types";
+import { emptyField } from "@/entities/dictionary/model/emptyField";
+import { Button } from "@/shared/ui/button";
+import { Checkbox } from "@/shared/ui/checkbox";
+import { FieldSelect } from "@/shared/ui/field-select";
+import { Input } from "@/shared/ui/input";
 import {
   Table,
   TableBody,
@@ -11,7 +11,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../shared/ui/table";
+} from "@/shared/ui/table";
 
 const TYPES: FieldType[] = [
   "string",

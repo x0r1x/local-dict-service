@@ -1,17 +1,17 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { api } from "../../shared/api/client";
+import { api } from "@/shared/api/client";
 import type {
   Dictionary,
   ImportPreview,
   ImportValidation,
-} from "../../shared/api/types";
-import { businessMomentToUtc } from "../../shared/lib/datetime";
-import { getBusinessTimezone } from "../../shared/auth/session";
-import { Button } from "../../shared/ui/button";
-import { DateTimeField } from "../../shared/ui/date-time-field";
-import { FieldSelect } from "../../shared/ui/field-select";
-import { Input } from "../../shared/ui/input";
+} from "@/shared/api/types";
+import { businessMomentToUtc } from "@/shared/lib/datetime";
+import { getBusinessTimezone } from "@/shared/auth/session";
+import { Button } from "@/shared/ui/button";
+import { DateTimeField } from "@/shared/ui/date-time-field";
+import { FieldSelect } from "@/shared/ui/field-select";
+import { Input } from "@/shared/ui/input";
 import {
   Table,
   TableBody,
@@ -19,7 +19,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../shared/ui/table";
+} from "@/shared/ui/table";
 
 export function ImportPanel({
   dictionary,

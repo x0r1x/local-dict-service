@@ -1,4 +1,4 @@
-import { getToken } from "../auth/session";
+import { getToken } from "@/shared/auth/session";
 import type {
   Dictionary,
   DiffResult,
@@ -7,7 +7,7 @@ import type {
   ImportValidation,
   RecordPage,
   Snapshot,
-} from "./types";
+} from "@/shared/api/types";
 
 const etags = new Map<string, string>();
 

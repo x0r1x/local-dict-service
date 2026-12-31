@@ -1,4 +1,4 @@
-import type { FieldSchema } from "../../shared/api/types";
+import type { FieldSchema } from "@/shared/api/types";
 
 const REQUIRED = /^Поле (\S+) обязательно$/;
 const TYPED = /^Поле (\S+):/;

@@ -1,4 +1,4 @@
-import type { Snapshot } from "../api/types";
+import type { Snapshot } from "@/shared/api/types";
 
 const OPERATION_LABELS: Record<string, string> = {
   create: "Создание справочника",

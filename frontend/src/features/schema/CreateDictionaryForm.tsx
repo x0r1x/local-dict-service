@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import { api } from "../../shared/api/client";
-import type { FieldSchema } from "../../shared/api/types";
-import { emptyField } from "../../pages/WorkspacePage";
-import { SchemaEditor } from "./SchemaEditor";
-import { Button } from "../../shared/ui/button";
-import { FieldCombobox } from "../../shared/ui/field-combobox";
-import { FieldSelect } from "../../shared/ui/field-select";
-import { Input } from "../../shared/ui/input";
-import { Textarea } from "../../shared/ui/textarea";
+import { api } from "@/shared/api/client";
+import type { FieldSchema } from "@/shared/api/types";
+import { emptyField } from "@/entities/dictionary/model/emptyField";
+import { SchemaEditor } from "@/features/schema/SchemaEditor";
+import { Button } from "@/shared/ui/button";
+import { FieldCombobox } from "@/shared/ui/combobox";
+import { FieldSelect } from "@/shared/ui/field-select";
+import { Input } from "@/shared/ui/input";
+import { Textarea } from "@/shared/ui/textarea";
 
 const SCHEMA_HINT =
   "Схему создаёт администратор системы. Сервис схему не создаёт. В списке схемы, которые каталог показывает учётке сервиса. Начните вводить имя, чтобы отфильтровать список.";

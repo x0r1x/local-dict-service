@@ -1,5 +1,5 @@
 import Keycloak from "keycloak-js";
-import type { Me, PublicConfig } from "../api/types";
+import type { Me, PublicConfig } from "@/shared/api/types";
 
 let keycloak: Keycloak | null = null;
 let businessTimezone = "Europe/Moscow";

@@ -393,3 +393,89 @@ def test_openapi_history_describes_day_envelope() -> None:
         assert _history_description_mentions_envelope(spec)
         history = spec["paths"]["/api/v1/dictionaries/{name}/records/history"]["get"]
         assert "granularity=version" in history["responses"]["200"]["description"]
+
+
+def test_pydantic_validation_errors_are_field_code_msg() -> None:
+    client = make_client()
+    response = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "countries", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
+    )
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/problem+json")
+    payload = response.json()
+    assert payload["detail"] == "Request validation failed"
+    assert isinstance(payload["errors"], list)
+    assert payload["errors"]
+    item = payload["errors"][0]
+    assert item["field"] == "schema"
+    assert item["code"] == "missing"
+    assert item["msg"] == "Field required"
+    assert "loc" not in item
+    assert payload.get("details") is None
+
+
+def test_domain_validation_errors_are_a_list() -> None:
+    client = make_client()
+    created = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={
+            "name": "items",
+            "schema": "dicts",
+            "historized": False,
+            "fields": [
+                {"name": "code", "type": "string", "primary_key": True, "required": True},
+                {"name": "qty", "type": "int", "required": True},
+            ],
+        },
+    )
+    assert created.status_code == 201
+    etag = client.get("/api/v1/dictionaries/items", headers=ADMIN).headers["etag"]
+    response = client.post(
+        "/api/v1/dictionaries/items/records",
+        headers={**ADMIN, "If-Match": etag},
+        json={"values": {"code": "A", "qty": "abc"}},
+    )
+    assert response.status_code == 422
+    payload = response.json()
+    assert payload["detail"] == "Поле qty: введите целое число"
+    assert isinstance(payload["errors"], list)
+    assert payload["errors"][0]["field"] == "qty"
+    assert payload["errors"][0]["code"] == "invalid_type"
+    assert payload["errors"][0]["msg"] == "Поле qty: введите целое число"
+    assert payload.get("details") is None
+
+
+def test_import_commit_row_errors_live_in_details() -> None:
+    client = make_client()
+    created = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={
+            "name": "items",
+            "schema": "dicts",
+            "historized": False,
+            "fields": [
+                {"name": "code", "type": "string", "primary_key": True, "required": True},
+                {"name": "qty", "type": "int", "required": True},
+            ],
+        },
+    )
+    assert created.status_code == 201
+    etag = client.get("/api/v1/dictionaries/items", headers=ADMIN).headers["etag"]
+    response = client.post(
+        "/api/v1/dictionaries/items/import/commit",
+        headers={**ADMIN, "If-Match": etag},
+        files={"file": ("a.csv", b"code,qty\nA,abc\n", "text/csv")},
+        data={"mapping": json.dumps({"code": "code", "qty": "qty"}), "mode": "append", "comment": "x"},
+    )
+    assert response.status_code == 422
+    payload = response.json()
+    assert payload["detail"] == "Импорт содержит ошибки"
+    assert payload["details"]["errors"][0]["row"] == 1
+    assert payload["details"]["errors"][0]["message"] == "Поле qty: введите целое число"
+    assert isinstance(payload["errors"], list)
+    assert payload["errors"][0]["code"] in {"import_invalid", "import_row"}
+    assert "loc" not in payload["errors"][0]

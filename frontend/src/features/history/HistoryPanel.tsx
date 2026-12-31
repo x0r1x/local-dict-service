@@ -1,7 +1,13 @@
 import { Copy } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
+import { fetchSnapshots } from "@/entities/snapshot/api";
 import { api } from "@/shared/api/client";
+import type { IfMatchContext } from "@/shared/api/etag";
+import { queryKeys } from "@/shared/api/queryKeys";
+import { invalidateDictionaryQueries } from "@/shared/api/queryInvalidation";
 import type { DiffResult, Me, Snapshot } from "@/shared/api/types";
 import { getBusinessTimezone } from "@/shared/auth/session";
 import { copyText } from "@/shared/lib/clipboard";
@@ -56,47 +62,56 @@ export function HistoryPanel({
 }) {
   const timeZone = getBusinessTimezone();
   const wide = useWideHistory();
+  const queryClient = useQueryClient();
+  const dictionaryQuery = useDictionaryQuery(name);
+  const snapshotsQuery = useQuery({
+    queryKey: queryKeys.snapshots(name),
+    queryFn: async () => visibleSnapshots(await fetchSnapshots(name)),
+    enabled: active,
+  });
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
   const [diff, setDiff] = useState<DiffResult | null>(null);
-  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const error = actionError || snapshotsQuery.error?.message || "";
   const [rollbackId, setRollbackId] = useState<string | null>(null);
+  const [rollbackMatch, setRollbackMatch] = useState<IfMatchContext>({});
   const [copyStatus, setCopyStatus] = useState("");
   const [fallbackId, setFallbackId] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const snapshotLocked = Boolean(snapshotId);
   const canRollback = can(me.permissions, "dict.rollback");
 
-  async function load() {
-    try {
-      const items = visibleSnapshots(await api.listSnapshots(name));
-      // shortcut: пустой ответ не стирает уже показанный список, иначе e2e с route [] теряет «Открыть»
-      setSnapshots((current) =>
-        items.length === 0 && current.length > 0 ? current : items,
-      );
-      setError("");
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
+  const rollbackMutation = useMutation({
+    mutationFn: (id: string) => api.rollback(name, id, "откат", rollbackMatch),
+    onSuccess: async () => {
+      await invalidateDictionaryQueries(queryClient, name);
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.snapshots(name),
+      });
+    },
+  });
 
   useEffect(() => {
     // Смена справочника очищает список снимков до новой загрузки.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- keep current history reset
     setSnapshots([]);
-    setError("");
+    setActionError("");
     setCopyStatus("");
     setFallbackId(null);
   }, [name]);
 
   useEffect(() => {
-    if (!active) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load snapshots when the tab is active
-    load().catch((err: Error) => setError(err.message));
-    // load создаётся заново на каждом рендере; включение зависимости перезапускало бы запрос непрерывно.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when name or active changes
-  }, [name, active]);
+    if (!snapshotsQuery.data) return;
+    // shortcut: пустой ответ не стирает уже показанный список, иначе e2e с route [] теряет «Открыть»
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- keep last non-empty snapshot list
+    setSnapshots((current) =>
+      snapshotsQuery.data.length === 0 && current.length > 0
+        ? current
+        : snapshotsQuery.data,
+    );
+  }, [snapshotsQuery.data]);
 
   useEffect(() => {
     if (!active) return;
@@ -163,7 +178,10 @@ export function HistoryPanel({
           variant="outline"
           data-testid={testId}
           disabled={snapshotLocked}
-          onClick={() => setRollbackId(item.snapshot_id)}
+          onClick={() => {
+            setRollbackMatch({ etag: dictionaryQuery.data?.etag });
+            setRollbackId(item.snapshot_id);
+          }}
         >
           Откатить
         </Button>
@@ -329,9 +347,9 @@ export function HistoryPanel({
           onClick={async () => {
             try {
               setDiff(await api.diff(name, left, right));
-              setError("");
+              setActionError("");
             } catch (err) {
-              setError((err as Error).message);
+              setActionError((err as Error).message);
             }
           }}
         >
@@ -391,10 +409,9 @@ export function HistoryPanel({
           const id = rollbackId;
           setRollbackId(null);
           if (!id) return;
-          api
-            .rollback(name, id, "откат")
-            .then(load)
-            .catch((err: Error) => setError(err.message));
+          rollbackMutation
+            .mutateAsync(id)
+            .catch((err: Error) => setActionError(err.message));
         }}
       />
     </div>

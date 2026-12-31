@@ -137,19 +137,32 @@ describe("клиент шага 3: сеть и ETag импорта", () => {
       }),
     );
 
-    await api.getDictionary(name);
+    const opened = await api.getDictionarySnapshot(name);
     expect(dictionaryReads).toBe(1);
 
     await expect(
-      api.commitImport(name, csvFile(), { code: "code" }, "append", "импорт"),
+      api.commitImport(
+        name,
+        csvFile(),
+        { code: "code" },
+        "append",
+        "импорт",
+        undefined,
+        { etag: opened.etag },
+      ),
     ).rejects.toThrow(STALE_MESSAGE);
 
     expect(dictionaryReads).toBeGreaterThan(1);
 
-    await api.updateSchema(name, {
-      fields: [],
-      comment: "после 412",
-    });
+    const refreshed = await api.getDictionarySnapshot(name);
+    await api.updateSchema(
+      name,
+      {
+        fields: [],
+        comment: "после 412",
+      },
+      { etag: refreshed.etag },
+    );
 
     const schemaCall = calls.find(
       (call) => call.method === "PUT" && call.url.endsWith("/schema"),

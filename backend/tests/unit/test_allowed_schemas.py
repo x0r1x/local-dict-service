@@ -148,6 +148,24 @@ class FakeTable:
             raise error
         raise AssertionError("upsert was not expected")
 
+    def overwrite(self, *args, **kwargs):
+        error = getattr(self, "_write_error", None)
+        if error is not None:
+            raise error
+        return None
+
+    def append(self, *args, **kwargs):
+        error = getattr(self, "_write_error", None)
+        if error is not None:
+            raise error
+        return None
+
+    def delete(self, *args, **kwargs):
+        error = getattr(self, "_write_error", None)
+        if error is not None:
+            raise error
+        return None
+
     def transaction(self):
         table = self
 
@@ -197,9 +215,15 @@ class FakeTable:
                 return None
 
             def append(self, *args, **kwargs):
+                error = getattr(table, "_write_error", None)
+                if error is not None:
+                    raise error
                 return None
 
             def delete(self, *args, **kwargs):
+                error = getattr(table, "_write_error", None)
+                if error is not None:
+                    raise error
                 return None
 
         return _Txn()

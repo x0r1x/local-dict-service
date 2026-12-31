@@ -1,18 +1,52 @@
-import { expect, test } from "./fixtures";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "./fixtures";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
   chooseOption,
+  chooseTheme,
   clickRowAction,
   createDictionary,
   login,
   openCreatePanel,
   openDictionary,
   uniqueName,
+  waitForSettledUi,
   writeTemp,
   writeXlsx,
+  writeXlsxDateCells,
 } from "./helpers";
+
+async function expectNoCriticalAxe(page: Page) {
+  await waitForSettledUi(page);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .analyze();
+  const serious = results.violations.filter((item) =>
+    ["critical", "serious"].includes(item.impact || ""),
+  );
+  expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);
+}
+
+async function previewFile(page: Page, file: string) {
+  await page.getByTestId("tab-import").click();
+  await page.getByTestId("import-file").setInputFiles(file);
+  await page.getByTestId("import-preview").click();
+  await expect(page.getByTestId("import-preview-rows")).toBeVisible();
+}
+
+async function expectCommitRowErrors(page: Page) {
+  await expect(page.getByTestId("import-validation")).toBeVisible();
+  await expect(page.getByTestId("import-validation")).toContainText(
+    "Принято: 0, ошибок: 1",
+  );
+  await expect(page.getByText("Строка 1: плохо")).toBeVisible();
+  await expect(page.getByTestId("import-validation")).not.toContainText(
+    "undefined",
+  );
+  await expect(page.getByTestId("import-error")).toHaveCount(0);
+}
 
 function readXlsx(file: string): string {
   return execFileSync(
@@ -186,4 +220,178 @@ test("обрыв CSV и Excel показывает ошибку выгрузки
   await page.getByTestId("export-csv").click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/countries\.csv$/);
+});
+
+test("импорт ISO-даты и смешанного файла принимается", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_impiso");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  const iso = writeTemp(
+    `${name}-iso.csv`,
+    "code,name,qty,active,released\nI-1,ISO,1,true,2024-06-10\n",
+  );
+  await previewFile(page, iso);
+  await page.getByTestId("import-validate").click();
+  await expect(page.getByTestId("import-validation")).toContainText(
+    "ошибок: 0",
+  );
+  await page.getByTestId("import-commit").click();
+  await expect(page.getByText("Импорт выполнен")).toBeVisible();
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByTestId("records-table")).toContainText("10.06.2024");
+
+  const mixed = writeTemp(
+    `${name}-mix.csv`,
+    "code,name,qty,active,released\nI-2,Смесь,1,true,2024-06-11\nI-3,Смесь2,1,false,12.06.2024\n",
+  );
+  await previewFile(page, mixed);
+  await page.getByTestId("import-validate").click();
+  await expect(page.getByTestId("import-validation")).toContainText(
+    "ошибок: 0",
+  );
+  await page.getByTestId("import-commit").click();
+  await expect(page.getByText("Импорт выполнен")).toBeVisible();
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByTestId("records-table")).toContainText("I-2");
+  await expect(page.getByTestId("records-table")).toContainText("I-3");
+  await expect(page.getByTestId("records-table")).toContainText("11.06.2024");
+  await expect(page.getByTestId("records-table")).toContainText("12.06.2024");
+});
+
+test("импорт XLSX с ячейкой даты Excel принимается", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_impxl");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  const book = writeXlsxDateCells(`${name}.xlsx`, [
+    {
+      code: "X-1",
+      name: "Книга",
+      qty: "5",
+      active: "true",
+      released: "2024-06-10",
+    },
+  ]);
+  await previewFile(page, book);
+  await page.getByTestId("import-validate").click();
+  await expect(page.getByTestId("import-validation")).toContainText(
+    "ошибок: 0",
+  );
+  await page.getByTestId("import-commit").click();
+  await expect(page.getByText("Импорт выполнен")).toBeVisible();
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByTestId("records-table")).toContainText("X-1");
+  await expect(page.getByTestId("records-table")).toContainText("10.06.2024");
+});
+
+test("загрузка без проверки показывает строки ошибок текущего ответа", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_impcommit");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  const bad = writeTemp(
+    `${name}.csv`,
+    "code,name,qty,active,released\nD-1,Плохо,1,true,31.02.2024\n",
+  );
+  await previewFile(page, bad);
+  await page.getByTestId("import-commit").click();
+  await expect(page.getByTestId("import-validation")).toBeVisible();
+  await expect(page.getByTestId("import-validation")).toContainText(
+    "Принято: 0, ошибок: 1",
+  );
+  await expect(page.getByText(/Строка 1:/)).toBeVisible();
+  await expect(page.getByTestId("import-validation")).not.toContainText(
+    "undefined",
+  );
+  await expect(page.getByTestId("import-error")).toHaveCount(0);
+  await expect(page.getByText("Импорт содержит ошибки")).toHaveCount(0);
+});
+
+test("хелпер commit читает errors.errors и details.errors", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_impshape");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  const file = writeTemp(
+    `${name}.csv`,
+    "code,name,qty,active,released\nS-1,Форма,1,true,10.06.2024\n",
+  );
+  await previewFile(page, file);
+
+  await page.route("**/import/commit", async (route) => {
+    await route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        detail: "Импорт содержит ошибки",
+        errors: { errors: [{ row: 1, message: "плохо" }] },
+      }),
+    });
+  });
+  await page.getByTestId("import-commit").click();
+  await expectCommitRowErrors(page);
+  await page.unroute("**/import/commit");
+
+  await page.route("**/import/commit", async (route) => {
+    await route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        detail: "Импорт содержит ошибки",
+        details: { errors: [{ row: 1, message: "плохо" }] },
+      }),
+    });
+  });
+  await page.getByTestId("import-commit").click();
+  await expectCommitRowErrors(page);
+  await page.unroute("**/import/commit");
+});
+
+test("commit без строк ошибок оставляет import-error", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_imperr");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  const file = writeTemp(
+    `${name}.csv`,
+    "code,name,qty,active,released\nE-1,Ошибка,1,true,10.06.2024\n",
+  );
+  await previewFile(page, file);
+  await page.route("**/import/commit", async (route) => {
+    await route.fulfill({
+      status: 422,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        detail: "Файл импорта отклонён",
+      }),
+    });
+  });
+  await page.getByTestId("import-commit").click();
+  await expect(page.getByTestId("import-error")).toContainText(
+    "Файл импорта отклонён",
+  );
+  await expect(page.getByTestId("import-validation")).toHaveCount(0);
+  await expect(page.getByText("undefined")).toHaveCount(0);
+});
+
+test("на 390 импорт дат показывает проверку и Загрузить", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_imp390");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  const file = writeTemp(
+    `${name}.csv`,
+    "code,name,qty,active,released\nN-1,Узкий,1,true,10.06.2024\n",
+  );
+  await previewFile(page, file);
+  await expect(page.getByTestId("import-validate")).toBeVisible();
+  await expect(page.getByTestId("import-commit")).toBeVisible();
+  await page.getByTestId("import-validate").click();
+  await expect(page.getByTestId("import-validation")).toContainText(
+    "ошибок: 0",
+  );
+  await page.getByTestId("import-commit").click();
+  await expect(page.getByText("Импорт выполнен")).toBeVisible();
+  await chooseTheme(page, "dark");
+  await expectNoCriticalAxe(page);
 });

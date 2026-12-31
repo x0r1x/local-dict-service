@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 import pytest
 
 from dict_service.domain.errors import ValidationError
@@ -10,6 +12,9 @@ from dict_service.domain.validation import (
     validate_schema,
     validate_schema_evolution,
 )
+
+DATE_FIELD = FieldSchema("founded", FieldType.DATE)
+JUNE_10 = date(2024, 6, 10)
 
 
 def test_schema_requires_primary_key() -> None:
@@ -91,6 +96,69 @@ def test_parse_value_date_error_is_human_readable() -> None:
         "abc",
         "Поле founded: введите дату в формате ДД.ММ.ГГГГ",
     )
+
+
+def _assert_date_rejected(raw: object) -> None:
+    with pytest.raises(ValidationError) as caught:
+        parse_value(DATE_FIELD, raw)
+    message = caught.value.message
+    assert "Поле founded: введите дату в формате ДД.ММ.ГГГГ" in message
+    assert "FieldType" not in message
+    assert "FieldType." not in message
+
+
+def test_parse_value_date_accepts_iso() -> None:
+    assert parse_value(DATE_FIELD, "2024-06-10") == JUNE_10
+
+
+def test_parse_value_date_accepts_ru() -> None:
+    assert parse_value(DATE_FIELD, "10.06.2024") == JUNE_10
+
+
+def test_parse_value_date_accepts_excel_datetime_string() -> None:
+    assert parse_value(DATE_FIELD, "2024-06-10 00:00:00") == JUNE_10
+
+
+def test_parse_value_date_accepts_excel_t_datetime_string() -> None:
+    assert parse_value(DATE_FIELD, "2024-06-10T00:00:00") == JUNE_10
+
+
+def test_parse_value_date_accepts_date_and_datetime_objects() -> None:
+    assert parse_value(DATE_FIELD, JUNE_10) == JUNE_10
+    assert parse_value(DATE_FIELD, datetime(2024, 6, 10, 0, 0, 0)) == JUNE_10
+
+
+def test_parse_value_date_strips_surrounding_whitespace() -> None:
+    assert parse_value(DATE_FIELD, " 10.06.2024 ") == JUNE_10
+    assert parse_value(DATE_FIELD, " 2024-06-10 ") == JUNE_10
+
+
+def test_parse_value_date_rejects_impossible_ru_day() -> None:
+    _assert_date_rejected("31.02.2024")
+
+
+def test_parse_value_date_rejects_word() -> None:
+    _assert_date_rejected("вчера")
+
+
+def test_parse_value_date_rejects_impossible_iso_month() -> None:
+    _assert_date_rejected("2024-13-01")
+
+
+def test_parse_value_date_rejects_compact_iso() -> None:
+    _assert_date_rejected("20240610")
+
+
+def test_parse_value_date_rejects_iso_week() -> None:
+    _assert_date_rejected("2024-W24-1")
+
+
+def test_parse_value_date_rejects_slash_day_month() -> None:
+    _assert_date_rejected("10/06/2024")
+
+
+def test_parse_value_date_rejects_slash_month_day() -> None:
+    _assert_date_rejected("06/10/2024")
 
 
 def test_parse_value_timestamp_error_is_human_readable() -> None:

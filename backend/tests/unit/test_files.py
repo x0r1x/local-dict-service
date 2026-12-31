@@ -1,8 +1,12 @@
+from datetime import date, datetime
 from io import BytesIO
 from zipfile import ZipFile
 
+from openpyxl import Workbook
+
 from dict_service.domain.errors import ValidationError
 from dict_service.domain.models import FieldSchema, FieldType
+from dict_service.domain.validation import parse_value
 from dict_service.infrastructure.files import TabularFileAdapter, escape_spreadsheet_value
 
 
@@ -38,3 +42,18 @@ def test_rejects_oversized_and_zip_bomb_like_xlsx() -> None:
         raise AssertionError("xlsx limit")
     except ValidationError:
         pass
+
+
+def test_excel_date_cell_parses_to_date() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet["A1"] = "code"
+    sheet["B1"] = "released"
+    sheet["A2"] = "A-1"
+    sheet["B2"] = datetime(2024, 6, 10)
+    buffer = BytesIO()
+    workbook.save(buffer)
+
+    _columns, rows = TabularFileAdapter().parse_rows("dates.xlsx", buffer.getvalue())
+    parsed = parse_value(FieldSchema("released", FieldType.DATE), rows[0]["released"])
+    assert parsed == date(2024, 6, 10)

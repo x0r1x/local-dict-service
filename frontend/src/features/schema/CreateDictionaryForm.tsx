@@ -56,6 +56,7 @@ export function CreateDictionaryForm({
   }
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load allowed schemas on mount
     loadSchemas().catch((err: Error) => setError(err.message));
   }, []);
 

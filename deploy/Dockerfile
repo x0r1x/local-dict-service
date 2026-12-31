@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:22.14.0-bookworm-slim AS frontend
+FROM node:22.22.2-bookworm-slim AS frontend
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci

@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/shared/ui/card";
 export function DictionaryHeader({
   dictionary,
   me,
+  snapshotOpen = false,
   onHistory,
   onImport,
   onExport,
@@ -15,6 +16,7 @@ export function DictionaryHeader({
 }: {
   dictionary: Dictionary;
   me: Me;
+  snapshotOpen?: boolean;
   onHistory: () => void;
   onImport: () => void;
   onExport: (format: "csv" | "xlsx") => void;
@@ -81,8 +83,14 @@ export function DictionaryHeader({
             )}
             <Button
               data-testid="add-record"
-              disabled={!canWrite}
-              aria-describedby={canWrite ? undefined : "viewer-readonly"}
+              disabled={!canWrite || snapshotOpen}
+              aria-describedby={
+                !canWrite
+                  ? "viewer-readonly"
+                  : snapshotOpen
+                    ? "snapshot-readonly"
+                    : undefined
+              }
               onClick={onAdd}
             >
               Добавить запись

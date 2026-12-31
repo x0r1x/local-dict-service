@@ -40,6 +40,7 @@ export function DictionaryDetail({
       <DictionaryHeader
         dictionary={dictionary}
         me={me}
+        snapshotOpen={Boolean(travel)}
         onHistory={() => setTab("history")}
         onImport={() => setTab("import")}
         onExport={(format) => {
@@ -60,6 +61,15 @@ export function DictionaryDetail({
           className="text-sm text-muted-foreground"
         >
           Просмотр, поиск и выгрузка доступны. Изменение записей недоступно.
+        </p>
+      )}
+      {travel && (
+        <p
+          id="snapshot-readonly"
+          data-testid="snapshot-readonly"
+          className="text-sm text-muted-foreground"
+        >
+          Открыт снимок. Добавление записей недоступно.
         </p>
       )}
       {error && (

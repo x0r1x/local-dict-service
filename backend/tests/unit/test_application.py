@@ -41,8 +41,14 @@ def test_create_crud_and_history() -> None:
     service.update_record(USER, "countries", {"code": "RU"}, {"code": "RU", "name": "РФ"}, "update")
     current = service.list_snapshots(USER, "countries")[0].snapshot_id
     diff = service.diff_snapshots(USER, "countries", inserted, current)
-    assert diff.changed
-    assert diff.changed[0]["after"]["name"] == "РФ"
+    added_ru = next(row for row in diff.added if row["code"] == "RU")
+    closed_ru = next(item for item in diff.changed if item["before"]["code"] == "RU")
+    assert added_ru["name"] == "РФ"
+    assert closed_ru["before"]["name"] == "Россия"
+    assert closed_ru["after"]["name"] == "Россия"
+    assert closed_ru["before"]["valid_from_dttm"] == closed_ru["after"]["valid_from_dttm"]
+    assert added_ru["valid_from_dttm"] != closed_ru["after"]["valid_from_dttm"]
+    assert closed_ru["after"]["is_current"] is False
     restored = service.rollback(ADMIN, "countries", inserted, "rollback")
     assert restored.author == "admin"
     assert restored.operation == "rollback"

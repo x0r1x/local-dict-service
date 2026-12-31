@@ -4,7 +4,7 @@ import pytest
 
 from dict_service.application.services import DictionaryService
 from dict_service.config import Settings
-from dict_service.domain.errors import ConflictError, NotFoundError, ValidationError
+from dict_service.domain.errors import NotFoundError, ValidationError
 from dict_service.domain.models import FieldSchema, FieldType, Principal
 from dict_service.domain.permissions import AppRole
 from dict_service.infrastructure.files import TabularFileAdapter
@@ -87,8 +87,14 @@ def test_unique_metadata_delete_filter_schema_and_rollback(service: DictionarySe
     service.update_record(ADMIN, name, {"code": "RU"}, {"code": "RU", "name": "РФ", "iso3": "RUS"}, "update")
     after_update = service.list_snapshots(ADMIN, name)[0].snapshot_id
     diff = service.diff_snapshots(ADMIN, name, before_update, after_update)
-    assert len(diff.changed) == 1
-    assert diff.changed[0]["after"]["name"] == "РФ"
+    added_ru = next(row for row in diff.added if row["code"] == "RU")
+    closed_ru = next(item for item in diff.changed if item["before"]["code"] == "RU")
+    assert added_ru["name"] == "РФ"
+    assert closed_ru["before"]["name"] == "Россия"
+    assert closed_ru["after"]["name"] == "Россия"
+    assert closed_ru["before"]["valid_from_dttm"] == closed_ru["after"]["valid_from_dttm"]
+    assert added_ru["valid_from_dttm"] != closed_ru["after"]["valid_from_dttm"]
+    assert closed_ru["after"]["is_current"] in (False, "false")
 
     current_fields = service.get_dictionary(ADMIN, name).fields
     evolved = service.update_schema(
@@ -117,9 +123,17 @@ def test_unique_metadata_delete_filter_schema_and_rollback(service: DictionarySe
     assert next(row for row in page.items if row["code"] == "RU")["name"] == "Россия"
 
     later = service.list_snapshots(ADMIN, name)
-    non_ancestor = next(item.snapshot_id for item in later if item.snapshot_id == after_update)
-    with pytest.raises(ConflictError):
-        service.rollback(ADMIN, name, non_ancestor, "bad rollback")
+    saved_after_update = next(item.snapshot_id for item in later if item.snapshot_id == after_update)
+    before_second = service.get_dictionary(ADMIN, name).current_snapshot_id
+    rolled_forward = service.rollback(ADMIN, name, saved_after_update, "rollback after_update")
+    assert rolled_forward.snapshot_id != saved_after_update
+    assert rolled_forward.snapshot_id != before_second
+    page = service.list_records(
+        ADMIN, name, search=None, filters={}, sort_by="code", sort_dir="asc", page=1, page_size=10
+    )
+    assert page.total == 2
+    assert next(row for row in page.items if row["code"] == "RU")["name"] == "РФ"
+    assert {row["code"] for row in page.items} == {"KZ", "RU"}
 
     service.delete_record(ADMIN, name, {"code": "KZ"}, "delete")
     with pytest.raises(NotFoundError):

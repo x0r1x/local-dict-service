@@ -60,6 +60,7 @@ export function SchemaEditor({
                 <Input
                   data-testid={`schema-name-${index}`}
                   aria-label={`Имя поля ${index + 1}`}
+                  className="min-w-48"
                   disabled={readOnly}
                   value={field.name}
                   onChange={(e) => update(index, { name: e.target.value })}

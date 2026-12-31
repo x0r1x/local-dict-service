@@ -6,6 +6,7 @@ import {
   closeRecordPanel,
   confirmRecordDelete,
   createDictionary,
+  chooseTheme,
   login,
   openCatalog,
   openCreatePanel,
@@ -264,9 +265,7 @@ test("axe меню и диалога в обеих темах на 1440 и 390",
   await login(page, "admin", "admin");
   await openDictionary(page, "products");
   for (const theme of ["ops", "dark"] as const) {
-    await page
-      .getByTestId(theme === "dark" ? "theme-dark" : "theme-ops")
-      .click();
+    await chooseTheme(page, theme);
     if (theme === "dark")
       await expect(page.locator("html")).toHaveClass(/dark/);
     else await expect(page.locator("html")).not.toHaveClass(/dark/);
@@ -292,6 +291,6 @@ test("axe меню и диалога в обеих темах на 1440 и 390",
       await expect(page.getByTestId("records-table")).toContainText("A-1");
     }
   }
-  await page.getByTestId("theme-ops").click();
+  await chooseTheme(page, "ops");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
 });

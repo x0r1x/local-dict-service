@@ -72,6 +72,26 @@ export async function confirmRecordDelete(
   await confirmAction(page, true);
 }
 
+export function visibleTestId(page: Page, testId: string) {
+  return page.locator(`[data-testid="${testId}"]:visible`);
+}
+
+export async function chooseTheme(page: Page, theme: "ops" | "dark") {
+  const id = theme === "dark" ? "theme-dark" : "theme-ops";
+  const visible = visibleTestId(page, id);
+  if ((await visible.count()) === 0) {
+    await page.getByTestId("user-menu").click();
+  }
+  await visibleTestId(page, id).click();
+}
+
+export async function openUserMenu(page: Page) {
+  if (!(await page.getByTestId("logout").isVisible())) {
+    await page.getByTestId("user-menu").click();
+  }
+  await expect(page.getByTestId("logout")).toBeVisible();
+}
+
 export async function openCatalog(page: Page) {
   const search = page.getByTestId("catalog-search");
   if (!(await search.isVisible())) {

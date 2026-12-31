@@ -1,6 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
-import { login, openDictionary, waitForSettledUi } from "./helpers";
+import {
+  chooseTheme,
+  login,
+  openDictionary,
+  waitForSettledUi,
+} from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
   await waitForSettledUi(page);
@@ -90,7 +95,7 @@ test("заголовок страницы проходит axe в обеих т�
   await login(page, "admin", "admin");
   await openDictionary(page, "countries");
   await expectNoCriticalAxe(page);
-  await page.getByTestId("theme-dark").click();
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect
     .poll(async () =>

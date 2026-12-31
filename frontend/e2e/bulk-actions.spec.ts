@@ -5,6 +5,7 @@ import {
   clickRowAction,
   confirmAction,
   createDictionary,
+  chooseTheme,
   login,
   openCatalog,
   openCreatePanel,
@@ -340,9 +341,7 @@ test("axe панели и диалога в обеих темах на 1440 и 3
   await page.getByTestId("select-record-AM").click();
   await expect(page.getByTestId("bulk-bar")).toBeVisible();
   for (const theme of ["ops", "dark"] as const) {
-    await page
-      .getByTestId(theme === "dark" ? "theme-dark" : "theme-ops")
-      .click();
+    await chooseTheme(page, theme);
     if (theme === "dark")
       await expect(page.locator("html")).toHaveClass(/dark/);
     else await expect(page.locator("html")).not.toHaveClass(/dark/);
@@ -367,6 +366,6 @@ test("axe панели и диалога в обеих темах на 1440 и 3
       await expect(page.getByRole("alertdialog")).toHaveCount(0);
     }
   }
-  await page.getByTestId("theme-ops").click();
+  await chooseTheme(page, "ops");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
 });

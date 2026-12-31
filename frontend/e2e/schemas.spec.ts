@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./fixtures";
 import {
+  chooseTheme,
   login,
   openCatalog,
   openDictionary,
@@ -342,7 +343,7 @@ test("axe формы схемы в обеих темах на 1440 и 390", asyn
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(size);
-      await page.getByTestId(theme).click();
+      await chooseTheme(page, theme === "theme-dark" ? "dark" : "ops");
       await openCreate(page);
       await expect(page.getByTestId("create-submit")).toBeEnabled();
       await expect(page.getByTestId("create-submit")).toHaveCSS("opacity", "1");
@@ -372,7 +373,7 @@ test("axe формы схемы в обеих темах на 1440 и 390", asyn
       { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(size);
-      await page.getByTestId(theme).click();
+      await chooseTheme(page, theme === "theme-dark" ? "dark" : "ops");
       await openCreate(page);
       await expect(page.getByRole("alert")).toBeVisible();
       await expectNoCriticalAxe(page);

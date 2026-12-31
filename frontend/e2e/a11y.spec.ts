@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./fixtures";
 import {
+  chooseTheme,
   clickRowAction,
   login,
   openDictionary,
@@ -69,7 +70,7 @@ async function expectNoCriticalAxe(page: Page) {
 }
 
 async function checkTheme(page: Page, theme: "ops" | "dark") {
-  await page.getByTestId(theme === "dark" ? "theme-dark" : "theme-ops").click();
+  await chooseTheme(page, theme);
   if (theme === "dark") await expect(page.locator("html")).toHaveClass(/dark/);
   else await expect(page.locator("html")).not.toHaveClass(/dark/);
   await openDictionary(page, "countries");
@@ -125,6 +126,6 @@ test("узкий экран показывает список и таблицу"
   await openDictionary(page, "countries");
   await expect(page.getByTestId("records-table")).toBeVisible();
   await expect(page.getByTestId("record-search")).toBeVisible();
-  await page.getByTestId("theme-dark").click();
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
 });

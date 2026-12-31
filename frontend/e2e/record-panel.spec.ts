@@ -4,6 +4,7 @@ import {
   clickRowAction,
   closeRecordPanel,
   createDictionary,
+  chooseTheme,
   login,
   openCreatePanel,
   openDictionary,
@@ -144,7 +145,7 @@ test("панель записи проходит axe в обеих темах и
   await expect(page.getByTestId("record-panel")).toBeVisible();
   await expectNoCriticalAxe(page);
   await closeRecordPanel(page);
-  await page.getByTestId("theme-dark").click();
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await clickRowAction(page, "record-edit");
   await expect(page.getByTestId("record-panel")).toBeVisible();

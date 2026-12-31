@@ -15,6 +15,7 @@ import { getBusinessTimezone } from "../../shared/auth/session";
 import { Button } from "../../shared/ui/button";
 import { Checkbox } from "../../shared/ui/checkbox";
 import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
+import { DisabledHint } from "../../shared/ui/disabled-hint";
 import { DateField } from "../../shared/ui/date-field";
 import { DateTimeField } from "../../shared/ui/date-time-field";
 import { FieldSelect } from "../../shared/ui/field-select";
@@ -841,16 +842,21 @@ export function RecordsPanel({
           >
             Экспорт выбранных
           </Button>
-          <Button
-            data-testid="bulk-delete"
-            variant="destructive"
-            disabled={!writable}
-            onClick={() => {
-              setPendingBulkDelete(true);
-            }}
+          <DisabledHint
+            disabled={Boolean(snapshotId)}
+            action="Удалить выбранные"
           >
-            Удалить выбранные
-          </Button>
+            <Button
+              data-testid="bulk-delete"
+              variant="destructive"
+              disabled={!writable}
+              onClick={() => {
+                setPendingBulkDelete(true);
+              }}
+            >
+              Удалить выбранные
+            </Button>
+          </DisabledHint>
           <Button
             data-testid="bulk-clear"
             variant="ghost"
@@ -976,28 +982,33 @@ export function RecordsPanel({
                       variant="secondary"
                       data-testid="record-actions"
                       aria-label="Действия"
-                      disabled={selectionActive}
+                      disabled={selectionActive && !snapshotId}
                     >
                       Действия
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-40">
                     <div className="flex flex-col gap-1">
-                      <Button
-                        variant="ghost"
-                        data-testid="record-edit"
-                        disabled={!writable}
-                        onClick={() => {
-                          const actions =
-                            document.querySelectorAll<HTMLElement>(
-                              '[data-testid="record-actions"]',
-                            )[index];
-                          setOpenActions(null);
-                          openEditPanel(row, actions);
-                        }}
+                      <DisabledHint
+                        disabled={Boolean(snapshotId)}
+                        action="Изменить"
                       >
-                        Изменить
-                      </Button>
+                        <Button
+                          variant="ghost"
+                          data-testid="record-edit"
+                          disabled={!writable}
+                          onClick={() => {
+                            const actions =
+                              document.querySelectorAll<HTMLElement>(
+                                '[data-testid="record-actions"]',
+                              )[index];
+                            setOpenActions(null);
+                            openEditPanel(row, actions);
+                          }}
+                        >
+                          Изменить
+                        </Button>
+                      </DisabledHint>
                       {dictionary.historized && (
                         <Button
                           variant="ghost"
@@ -1021,20 +1032,25 @@ export function RecordsPanel({
                           Версии
                         </Button>
                       )}
-                      <Button
-                        variant="ghost"
-                        data-testid="record-delete"
-                        disabled={!writable}
-                        className="text-destructive"
-                        onClick={() => {
-                          setOpenActions(null);
-                          setDeleteKey("");
-                          setDeleteEffectiveAt("");
-                          setPendingDelete(row);
-                        }}
+                      <DisabledHint
+                        disabled={Boolean(snapshotId)}
+                        action="Удалить"
                       >
-                        Удалить
-                      </Button>
+                        <Button
+                          variant="ghost"
+                          data-testid="record-delete"
+                          disabled={!writable}
+                          className="text-destructive"
+                          onClick={() => {
+                            setOpenActions(null);
+                            setDeleteKey("");
+                            setDeleteEffectiveAt("");
+                            setPendingDelete(row);
+                          }}
+                        >
+                          Удалить
+                        </Button>
+                      </DisabledHint>
                     </div>
                   </PopoverContent>
                 </Popover>

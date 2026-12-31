@@ -3,6 +3,7 @@ import { can } from "@/shared/lib/permissions";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Card, CardContent } from "@/shared/ui/card";
+import { DisabledHint } from "@/shared/ui/disabled-hint";
 
 export function DictionaryHeader({
   dictionary,
@@ -54,15 +55,17 @@ export function DictionaryHeader({
             >
               История
             </Button>
-            <Button
-              variant="secondary"
-              data-testid="page-import"
-              disabled={!canImport}
-              aria-describedby={canImport ? undefined : "import-denied"}
-              onClick={onImport}
-            >
-              Импорт
-            </Button>
+            <DisabledHint disabled={snapshotOpen} action="Импорт">
+              <Button
+                variant="secondary"
+                data-testid="page-import"
+                disabled={!canImport || snapshotOpen}
+                aria-describedby={canImport ? undefined : "import-denied"}
+                onClick={onImport}
+              >
+                Импорт
+              </Button>
+            </DisabledHint>
             {canExport && (
               <>
                 <Button
@@ -81,29 +84,34 @@ export function DictionaryHeader({
                 </Button>
               </>
             )}
-            <Button
-              data-testid="add-record"
-              disabled={!canWrite || snapshotOpen}
-              aria-describedby={
-                !canWrite
-                  ? "viewer-readonly"
-                  : snapshotOpen
-                    ? "snapshot-readonly"
-                    : undefined
-              }
-              onClick={onAdd}
-            >
-              Добавить запись
-            </Button>
-            {canDelete && (
+            <DisabledHint disabled={snapshotOpen} action="Добавить запись">
               <Button
-                variant="destructive"
-                data-testid="delete-dictionary"
-                className="lg:ml-4"
-                onClick={onDelete}
+                data-testid="add-record"
+                disabled={!canWrite || snapshotOpen}
+                aria-describedby={
+                  !canWrite
+                    ? "viewer-readonly"
+                    : snapshotOpen
+                      ? "snapshot-readonly"
+                      : undefined
+                }
+                onClick={onAdd}
               >
-                Удалить таблицу
+                Добавить запись
               </Button>
+            </DisabledHint>
+            {canDelete && (
+              <DisabledHint disabled={snapshotOpen} action="Удалить таблицу">
+                <Button
+                  variant="destructive"
+                  data-testid="delete-dictionary"
+                  className="lg:ml-4"
+                  disabled={snapshotOpen}
+                  onClick={onDelete}
+                >
+                  Удалить таблицу
+                </Button>
+              </DisabledHint>
             )}
           </div>
         </div>

@@ -8,6 +8,9 @@ from dict_service.domain.models import TYPE_PROMOTIONS, Dictionary, FieldSchema,
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 STRING_MAX = 1000
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+RU_DATE = re.compile(r"^\d{2}\.\d{2}\.\d{4}$")
+EXCEL_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$")
 TYPE_LABELS = {
     FieldType.INT: "целое число",
     FieldType.LONG: "целое число",
@@ -75,6 +78,21 @@ def validate_schema(fields: list[FieldSchema]) -> list[FieldSchema]:
     return normalized
 
 
+def parse_date_value(raw: object) -> date:
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    text = str(raw).strip()
+    if RU_DATE.fullmatch(text):
+        return datetime.strptime(text, "%d.%m.%Y").date()
+    if ISO_DATE.fullmatch(text):
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    if EXCEL_DATE.fullmatch(text):
+        return datetime.strptime(text[:10], "%Y-%m-%d").date()
+    raise ValueError("date")
+
+
 def parse_value(field: FieldSchema, value: Any) -> Any:
     if value is None or value == "":
         if field.required:
@@ -102,9 +120,7 @@ def parse_value(field: FieldSchema, value: Any) -> Any:
                 return False
             raise ValueError("boolean")
         if field.type == FieldType.DATE:
-            if isinstance(value, date) and not isinstance(value, datetime):
-                return value
-            return date.fromisoformat(str(value)[:10])
+            return parse_date_value(value)
         if field.type == FieldType.TIMESTAMP:
             if isinstance(value, datetime):
                 return value

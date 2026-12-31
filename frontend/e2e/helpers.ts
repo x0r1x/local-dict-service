@@ -209,3 +209,38 @@ pd.DataFrame(${JSON.stringify(rows)}).to_excel(${JSON.stringify(file)}, index=Fa
   });
   return file;
 }
+
+export function writeXlsxDateCells(
+  name: string,
+  rows: {
+    code: string;
+    name: string;
+    qty: string;
+    active: string;
+    released: string;
+  }[],
+) {
+  const file = path.join(os.tmpdir(), name);
+  const script = `
+from datetime import datetime
+from openpyxl import Workbook
+
+workbook = Workbook()
+sheet = workbook.active
+sheet.append(["code", "name", "qty", "active", "released"])
+for row in ${JSON.stringify(rows)}:
+    year, month, day = (int(part) for part in row["released"].split("-"))
+    sheet.append([
+        row["code"],
+        row["name"],
+        row["qty"],
+        row["active"],
+        datetime(year, month, day),
+    ])
+workbook.save(${JSON.stringify(file)})
+`;
+  execFileSync("uv", ["run", "python", "-c", script], {
+    cwd: path.resolve("..", "backend"),
+  });
+  return file;
+}

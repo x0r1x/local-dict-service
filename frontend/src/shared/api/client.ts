@@ -1,4 +1,4 @@
-import { ApiError } from "@/shared/api/apiError";
+import { ApiError, asApiFieldErrors } from "@/shared/api/apiError";
 import { currentEtag, rememberEtag } from "@/shared/api/etag";
 import { http } from "@/shared/api/http";
 import type {
@@ -17,13 +17,9 @@ export function importCommitErrors(
   if (!payload || typeof payload !== "object") return null;
   const body = payload as {
     details?: { errors?: unknown };
-    errors?: { errors?: unknown };
   };
   if (Array.isArray(body.details?.errors)) {
     return body.details.errors as { row: number; message: string }[];
-  }
-  if (Array.isArray(body.errors?.errors)) {
-    return body.errors.errors as { row: number; message: string }[];
   }
   return null;
 }
@@ -56,7 +52,9 @@ async function readError(
     status: response.status,
     code: typeof payload?.code === "string" ? payload.code : null,
     detail,
-    errors: payload && "errors" in payload ? payload.errors : null,
+    errors: asApiFieldErrors(
+      payload && "errors" in payload ? payload.errors : null,
+    ),
   });
 }
 
@@ -298,7 +296,9 @@ export const api = {
         status: response.status,
         code: typeof record?.code === "string" ? record.code : null,
         detail,
-        errors: record && "errors" in record ? record.errors : null,
+        errors: asApiFieldErrors(
+          record && "errors" in record ? record.errors : null,
+        ),
       }) as ApiError & {
         importErrors?: { row: number; message: string }[];
       };

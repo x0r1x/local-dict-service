@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/shared/api/client";
+import { ApiError } from "@/shared/api/apiError";
 import type { Dictionary, Me } from "@/shared/api/types";
 import {
   businessMomentToUtc,
@@ -226,10 +227,15 @@ export function RecordsPanel({
     document.querySelector<HTMLElement>('[data-testid="add-record"]')?.focus();
   }
 
-  function showPanelErrors(message: string) {
-    const mapped = mapSaveError(message, businessFields);
-    setFieldErrors(mapped.fields);
-    setSummaryErrors(mapped.summary);
+  function showPanelErrors(error: Error) {
+    if (error instanceof ApiError) {
+      const mapped = mapSaveError(error, businessFields);
+      setFieldErrors(mapped.fields);
+      setSummaryErrors(mapped.summary);
+      return;
+    }
+    setFieldErrors({});
+    setSummaryErrors([error.message]);
   }
 
   function closePanel() {
@@ -1211,7 +1217,7 @@ export function RecordsPanel({
             .catch((err: Error) => {
               if (seq !== saveSeq.current || session !== panelSession.current)
                 return;
-              showPanelErrors(err.message);
+              showPanelErrors(err);
             })
             .finally(() => {
               if (seq !== saveSeq.current) return;

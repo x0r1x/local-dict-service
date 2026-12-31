@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../shared/api/client";
-import type { Dictionary, FieldSchema, Me } from "../shared/api/types";
-import { getBusinessTimezone, getPublicConfig } from "../shared/auth/session";
-import { formatBusinessMoment } from "../shared/lib/datetime";
-import { can } from "../shared/lib/permissions";
-import { CatalogNav } from "../features/catalog/CatalogNav";
-import { DictionaryDetail } from "../features/dictionary/DictionaryDetail";
-import { CreateDictionaryForm } from "../features/schema/CreateDictionaryForm";
-import { AppFooter } from "../features/shell/AppFooter";
-import { AppHeader } from "../features/shell/AppHeader";
+import { api } from "@/shared/api/client";
+import type { Dictionary, Me } from "@/shared/api/types";
+import { getBusinessTimezone, getPublicConfig } from "@/shared/auth/session";
+import { formatBusinessMoment } from "@/shared/lib/datetime";
+import { can } from "@/shared/lib/permissions";
+import { CatalogNav } from "@/features/catalog/CatalogNav";
+import { DictionaryDetail } from "@/features/dictionary/DictionaryDetail";
+import { CreateDictionaryForm } from "@/features/schema/CreateDictionaryForm";
+import { AppFooter } from "@/features/shell/AppFooter";
+import { AppHeader } from "@/features/shell/AppHeader";
 import {
   readFavorites,
   toggleFavorite,
   writeFavorites,
-} from "../shared/lib/catalog";
+} from "@/shared/lib/catalog";
 
 export function WorkspacePage({
   me,
@@ -191,12 +191,3 @@ export function WorkspacePage({
     </div>
   );
 }
-
-export const emptyField = (): FieldSchema => ({
-  name: "",
-  type: "string",
-  required: false,
-  primary_key: false,
-  unique: false,
-  description: "",
-});

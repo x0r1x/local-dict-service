@@ -1,4 +1,4 @@
-import type { Dictionary } from "../api/types";
+import type { Dictionary } from "@/shared/api/types";
 
 function favoritesKey(username: string) {
   return `dict-favorites:${username}`;

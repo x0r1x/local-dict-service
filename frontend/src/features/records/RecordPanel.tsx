@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
-import type { Dictionary, FieldSchema } from "../../shared/api/types";
-import { Button } from "../../shared/ui/button";
-import { DateField } from "../../shared/ui/date-field";
-import { DateTimeField } from "../../shared/ui/date-time-field";
-import { Input } from "../../shared/ui/input";
+import type { Dictionary, FieldSchema } from "@/shared/api/types";
+import { Button } from "@/shared/ui/button";
+import { DateField } from "@/shared/ui/date-field";
+import { DateTimeField } from "@/shared/ui/date-time-field";
+import { Input } from "@/shared/ui/input";
 import {
   Sheet,
   SheetContent,
@@ -11,8 +11,8 @@ import {
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from "../../shared/ui/sheet";
-import { fieldCaption } from "./recordErrors";
+} from "@/shared/ui/sheet";
+import { fieldCaption } from "@/features/records/recordErrors";
 
 export function RecordPanel({
   open,

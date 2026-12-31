@@ -1,24 +1,24 @@
 import { Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../../shared/api/client";
-import type { DiffResult, Me, Snapshot } from "../../shared/api/types";
-import { getBusinessTimezone } from "../../shared/auth/session";
-import { copyText } from "../../shared/lib/clipboard";
-import { formatBusinessMoment } from "../../shared/lib/datetime";
-import { can } from "../../shared/lib/permissions";
+import { api } from "@/shared/api/client";
+import type { DiffResult, Me, Snapshot } from "@/shared/api/types";
+import { getBusinessTimezone } from "@/shared/auth/session";
+import { copyText } from "@/shared/lib/clipboard";
+import { formatBusinessMoment } from "@/shared/lib/datetime";
+import { can } from "@/shared/lib/permissions";
 import {
   formatRelativeTime,
   operationLabel,
   shortSnapshotId,
   visibleSnapshots,
-} from "../../shared/lib/snapshots";
-import { Badge } from "../../shared/ui/badge";
-import { Button } from "../../shared/ui/button";
-import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
-import { DisabledHint } from "../../shared/ui/disabled-hint";
-import { FieldSelect } from "../../shared/ui/field-select";
-import { Input } from "../../shared/ui/input";
+} from "@/shared/lib/snapshots";
+import { Badge } from "@/shared/ui/badge";
+import { Button } from "@/shared/ui/button";
+import { ConfirmDialog } from "@/shared/ui/confirm-dialog";
+import { DisabledHint } from "@/shared/ui/disabled-hint";
+import { FieldSelect } from "@/shared/ui/field-select";
+import { Input } from "@/shared/ui/input";
 import {
   Table,
   TableBody,
@@ -26,7 +26,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../shared/ui/table";
+} from "@/shared/ui/table";
 
 function useWideHistory() {
   const [wide, setWide] = useState(

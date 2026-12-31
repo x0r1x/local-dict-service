@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../../shared/api/client";
-import type { Dictionary, Me } from "../../shared/api/types";
+import { api } from "@/shared/api/client";
+import type { Dictionary, Me } from "@/shared/api/types";
 import {
   businessMomentToUtc,
   formatBusinessDate,
@@ -9,34 +9,30 @@ import {
   formatDayRange,
   isOpenIntervalEnd,
   nextIsoDay,
-} from "../../shared/lib/datetime";
-import { can } from "../../shared/lib/permissions";
-import { getBusinessTimezone } from "../../shared/auth/session";
-import { Button } from "../../shared/ui/button";
-import { Checkbox } from "../../shared/ui/checkbox";
-import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
-import { DisabledHint } from "../../shared/ui/disabled-hint";
-import { DateField } from "../../shared/ui/date-field";
-import { DateTimeField } from "../../shared/ui/date-time-field";
-import { FieldSelect } from "../../shared/ui/field-select";
-import { Input } from "../../shared/ui/input";
-import { RecordPanel } from "./RecordPanel";
+} from "@/shared/lib/datetime";
+import { can } from "@/shared/lib/permissions";
+import { getBusinessTimezone } from "@/shared/auth/session";
+import { Button } from "@/shared/ui/button";
+import { Checkbox } from "@/shared/ui/checkbox";
+import { ConfirmDialog } from "@/shared/ui/confirm-dialog";
+import { DisabledHint } from "@/shared/ui/disabled-hint";
+import { DateField } from "@/shared/ui/date-field";
+import { DateTimeField } from "@/shared/ui/date-time-field";
+import { FieldSelect } from "@/shared/ui/field-select";
+import { Input } from "@/shared/ui/input";
+import { RecordPanel } from "@/features/records/RecordPanel";
 import {
   invalidDateMessage,
   mapSaveError,
   requiredFieldMessage,
-} from "./recordErrors";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "../../shared/ui/popover";
+} from "@/features/records/recordErrors";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
-} from "../../shared/ui/sheet";
+} from "@/shared/ui/sheet";
 import {
   Table,
   TableBody,
@@ -44,7 +40,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../shared/ui/table";
+} from "@/shared/ui/table";
 
 type DayEnvelope = { day: string; record: Record<string, unknown> };
 

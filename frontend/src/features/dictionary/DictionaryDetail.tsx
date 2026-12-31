@@ -1,20 +1,20 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api } from "../../shared/api/client";
-import type { Dictionary, Me, Snapshot } from "../../shared/api/types";
-import { getBusinessTimezone } from "../../shared/auth/session";
-import { formatBusinessMoment } from "../../shared/lib/datetime";
-import { can } from "../../shared/lib/permissions";
-import { RecordsPanel } from "../records/RecordsPanel";
-import { SchemaEditor } from "../schema/SchemaEditor";
-import { ImportPanel } from "../import/ImportPanel";
-import { HistoryPanel } from "../history/HistoryPanel";
-import { Button } from "../../shared/ui/button";
-import { Card, CardContent } from "../../shared/ui/card";
-import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
-import { DisabledHint } from "../../shared/ui/disabled-hint";
-import { Input } from "../../shared/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../shared/ui/tabs";
-import { DictionaryHeader } from "./DictionaryHeader";
+import { api } from "@/shared/api/client";
+import type { Dictionary, Me, Snapshot } from "@/shared/api/types";
+import { getBusinessTimezone } from "@/shared/auth/session";
+import { formatBusinessMoment } from "@/shared/lib/datetime";
+import { can } from "@/shared/lib/permissions";
+import { RecordsPanel } from "@/features/records/RecordsPanel";
+import { SchemaEditor } from "@/features/schema/SchemaEditor";
+import { ImportPanel } from "@/features/import/ImportPanel";
+import { HistoryPanel } from "@/features/history/HistoryPanel";
+import { Button } from "@/shared/ui/button";
+import { Card, CardContent } from "@/shared/ui/card";
+import { ConfirmDialog } from "@/shared/ui/confirm-dialog";
+import { DisabledHint } from "@/shared/ui/disabled-hint";
+import { Input } from "@/shared/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { DictionaryHeader } from "@/features/dictionary/DictionaryHeader";
 
 const SNAPSHOT_REASON = "Недоступно: открыт старый снимок, только чтение";
 

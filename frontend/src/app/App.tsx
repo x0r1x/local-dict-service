@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { initAuth, loadMe, logout } from "../shared/auth/session";
-import type { Me } from "../shared/api/types";
-import { Toaster } from "../shared/ui/sonner";
+import { initAuth, loadMe, logout } from "@/shared/auth/session";
+import type { Me } from "@/shared/api/types";
+import { Toaster } from "@/shared/ui/sonner";
 
 const WorkspacePage = lazy(() =>
-  import("../pages/WorkspacePage").then((module) => ({
+  import("@/pages/WorkspacePage").then((module) => ({
     default: module.WorkspacePage,
   })),
 );

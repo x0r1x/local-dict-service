@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBusinessMoment } from "./datetime";
+import { formatBusinessMoment } from "@/shared/lib/datetime";
 
 describe("formatBusinessMoment", () => {
   it("переводит UTC-момент в Europe/Moscow как ДД.ММ.ГГГГ ЧЧ:ММ", () => {

@@ -57,6 +57,38 @@ test("схема: переименование, удаление, описани
   await expect(page.getByTestId("schema-name-1")).toHaveValue("title");
 });
 
+test("сужение типа схемы не показывает FieldType", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_narrow");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  await page.getByTestId("tab-schema").click();
+  await chooseOption(page, "schema-type-2", "long");
+  const promoted = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/v1/dictionaries/${name}/schema`) &&
+      response.request().method() === "PUT",
+  );
+  await page.getByTestId("save-schema").click();
+  expect((await promoted).ok()).toBeTruthy();
+  await expect(page.getByTestId("schema-type-2")).toContainText("long");
+  await chooseOption(page, "schema-type-2", "int");
+  await expect(page.getByTestId("schema-type-2")).toContainText("int");
+  await page.getByTestId("save-schema").click();
+  await expect(page.getByTestId("schema-error")).toContainText(
+    "Нельзя изменить тип",
+  );
+  await expect(page.getByTestId("schema-error")).not.toContainText(
+    "FieldType.",
+  );
+  await expect(page.getByTestId("schema-error")).not.toContainText(
+    "FieldType.LONG",
+  );
+  await expect(page.getByTestId("schema-error")).not.toContainText(
+    "FieldType.INT",
+  );
+  await expect(page.locator("body")).not.toContainText("FieldType.");
+});
+
 test("сохранение схемы SCD2 не теряет колонки интервала", async ({ page }) => {
   await login(page, "admin", "admin");
   const name = uniqueName("ui_scd2schema");

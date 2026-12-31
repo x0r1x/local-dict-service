@@ -4,7 +4,12 @@ from dict_service.domain.errors import ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType
 from dict_service.domain.permissions import AppRole, Permission, has_permission
 from dict_service.domain.roles import map_claims_to_role
-from dict_service.domain.validation import parse_value, validate_record, validate_schema
+from dict_service.domain.validation import (
+    parse_value,
+    validate_record,
+    validate_schema,
+    validate_schema_evolution,
+)
 
 
 def test_schema_requires_primary_key() -> None:
@@ -111,6 +116,29 @@ def test_parse_value_type_errors_never_mention_field_type() -> None:
             parse_value(field, value)
         assert "FieldType." not in caught.value.message
         assert "FieldType" not in caught.value.message
+
+
+def test_schema_narrowing_error_has_no_field_type() -> None:
+    current = validate_schema(
+        [
+            FieldSchema("code", FieldType.STRING, primary_key=True, field_id=1),
+            FieldSchema("qty", FieldType.LONG, field_id=2),
+        ]
+    )
+    updated = validate_schema(
+        [
+            FieldSchema("code", FieldType.STRING, primary_key=True, field_id=1),
+            FieldSchema("qty", FieldType.INT, field_id=2),
+        ]
+    )
+    with pytest.raises(ValidationError) as caught:
+        validate_schema_evolution(current, updated)
+    message = caught.value.message
+    assert "Нельзя изменить тип" in message
+    assert "FieldType." not in message
+    assert "FieldType" not in message
+    assert "FieldType.LONG" not in message
+    assert "FieldType.INT" not in message
 
 
 def test_highest_role_wins() -> None:

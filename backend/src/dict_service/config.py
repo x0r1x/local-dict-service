@@ -9,11 +9,10 @@ class Settings(BaseSettings):
 
     hive_uri: str = "thrift://localhost:9083"
     s3_endpoint: str = "http://localhost:9000"
-    s3_access_key: str = "minioadmin"
-    s3_secret_key: str = "minioadmin"
+    s3_access_key: str = "dict-service"
+    s3_secret_key: str = "dict-service-secret"
     s3_bucket: str = "warehouse"
     s3_region: str = "us-east-1"
-    dict_namespace: str = "dicts"
     seed_demo: bool = True
     business_timezone: str = "Europe/Moscow"
     app_environment: str = "stand"

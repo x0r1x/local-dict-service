@@ -13,7 +13,7 @@ from dict_service.main import create_app
 def make_client(store: InMemoryDictionaryStore | None = None) -> TestClient:
     store = store or InMemoryDictionaryStore()
     files = TabularFileAdapter()
-    service = DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    service = DictionaryService(store, store, NoOpQueryEngine(), files, files)
     validator = FakeTokenValidator(
         {
             "admin-token": {"preferred_username": "admin", "realm_access": {"roles": ["admin"]}},
@@ -67,6 +67,7 @@ def test_service_account_can_write_records() -> None:
         headers=headers,
         json={
             "name": "countries",
+            "schema": "dicts",
             "fields": [
                 {"name": "code", "type": "string", "primary_key": True},
                 {"name": "name", "type": "string", "required": True},
@@ -147,7 +148,7 @@ def test_schema_if_match_conflict() -> None:
     client.post(
         "/api/v1/dictionaries",
         headers=headers,
-        json={"name": "countries", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
+        json={"name": "countries", "schema": "dicts", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
     )
     response = client.put(
         "/api/v1/dictionaries/countries/schema",
@@ -155,3 +156,127 @@ def test_schema_if_match_conflict() -> None:
         json={"fields": [{"name": "code", "type": "string", "primary_key": True, "field_id": 1}]},
     )
     assert response.status_code == 412
+
+
+FIELDS = [{"name": "code", "type": "string", "primary_key": True, "required": True}]
+ADMIN = {"Authorization": "Bearer admin-token"}
+
+
+def make_schema_client(schemas: list[str] | None = None) -> TestClient:
+    store = InMemoryDictionaryStore(schemas=["default", "dicts", "ops"] if schemas is None else schemas)
+    return make_client(store)
+
+
+def test_list_schemas_and_create_in_chosen_schema():
+    client = make_schema_client()
+    listed = client.get("/api/v1/schemas", headers=ADMIN)
+    assert listed.status_code == 200
+    names = [item["name"] for item in listed.json()["items"]]
+    assert names == ["default", "dicts", "ops"]
+
+    created = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "regions", "schema": "ops", "title": "Регионы", "fields": FIELDS},
+    )
+    assert created.status_code == 201
+    body = created.json()
+    assert body["schema"] == "ops"
+    assert body["qualified_name"] == "ops.regions"
+
+    fetched = client.get("/api/v1/dictionaries/regions", headers=ADMIN)
+    assert fetched.status_code == 200
+    assert fetched.json()["schema"] == "ops"
+    assert fetched.json()["qualified_name"] == "ops.regions"
+    listed_dicts = client.get("/api/v1/dictionaries", headers=ADMIN)
+    match = next(item for item in listed_dicts.json() if item["name"] == "regions")
+    assert match["schema"] == "ops"
+    assert match["qualified_name"] == "ops.regions"
+
+
+def test_create_without_schema_is_422():
+    client = make_schema_client()
+    response = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "regions", "fields": FIELDS},
+    )
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+def test_create_with_invalid_schema_name_is_422():
+    client = make_schema_client()
+    response = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "regions", "schema": "Bad Name", "fields": FIELDS},
+    )
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+
+def test_create_in_unavailable_schema_is_403():
+    client = make_schema_client()
+    response = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "regions", "schema": "missing_schema", "fields": FIELDS},
+    )
+    assert response.status_code == 403
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert "недоступна" in response.json()["detail"]
+    assert client.get("/api/v1/dictionaries/regions", headers=ADMIN).status_code == 404
+
+
+def test_create_in_default_is_allowed_when_listed():
+    client = make_schema_client()
+    created = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "regions", "schema": "default", "fields": FIELDS},
+    )
+    assert created.status_code == 201
+    assert created.json()["schema"] == "default"
+    assert created.json()["qualified_name"] == "default.regions"
+
+
+def test_empty_schema_list_blocks_create():
+    client = make_schema_client([])
+    listed = client.get("/api/v1/schemas", headers=ADMIN)
+    assert listed.status_code == 200
+    assert listed.json() == {"items": []}
+    created = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "regions", "schema": "dicts", "fields": FIELDS},
+    )
+    assert created.status_code == 403
+    assert created.headers["content-type"].startswith("application/problem+json")
+    assert created.json()["detail"] == "Нет разрешённых схем. Обратитесь к администратору системы."
+    assert created.json()["code"] == "forbidden"
+
+
+def test_duplicate_name_in_another_schema_is_409():
+    client = make_schema_client()
+    first = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "regions", "schema": "dicts", "fields": FIELDS},
+    )
+    assert first.status_code == 201
+    second = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": "regions", "schema": "ops", "fields": FIELDS},
+    )
+    assert second.status_code == 409
+    assert second.headers["content-type"].startswith("application/problem+json")
+
+
+def test_schemas_query_parameter_is_not_used():
+    client = make_schema_client()
+    listed = client.get("/api/v1/schemas?q=di", headers=ADMIN)
+    assert listed.status_code == 200
+    names = [item["name"] for item in listed.json()["items"]]
+    assert names == ["default", "dicts", "ops"]

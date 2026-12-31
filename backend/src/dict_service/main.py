@@ -57,7 +57,6 @@ def create_app(
             query_engine=ImpalaQueryEngine(settings),
             importer=files,
             exporter=files,
-            namespace=settings.dict_namespace,
             business_timezone=settings.business_timezone,
         )
         if settings.seed_demo:

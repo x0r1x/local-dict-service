@@ -10,7 +10,7 @@ from dict_service.main import create_app
 def make_client() -> TestClient:
     store = InMemoryDictionaryStore()
     files = TabularFileAdapter()
-    service = DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    service = DictionaryService(store, store, NoOpQueryEngine(), files, files)
     validator = FakeTokenValidator(
         {
             "admin-token": {
@@ -41,6 +41,7 @@ def create_countries(client: TestClient) -> str:
         headers=auth("admin-token"),
         json={
             "name": "countries",
+            "schema": "dicts",
             "title": "Страны",
             "fields": [
                 {"name": "code", "type": "string", "primary_key": True},
@@ -66,6 +67,7 @@ def test_viewer_can_list_but_cannot_create() -> None:
         headers=auth("viewer-token"),
         json={
             "name": "countries",
+            "schema": "dicts",
             "fields": [{"name": "code", "type": "string", "primary_key": True}],
         },
     )
@@ -78,7 +80,7 @@ def test_user_can_write_records_but_not_create_table() -> None:
     denied = client.post(
         "/api/v1/dictionaries",
         headers=auth("user-token"),
-        json={"name": "x", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
+        json={"name": "x", "schema": "dicts", "fields": [{"name": "code", "type": "string", "primary_key": True}]},
     )
     assert denied.status_code == 403
     inserted = client.post(
@@ -125,3 +127,19 @@ def test_permission_matrix_for_mutations() -> None:
         files={"file": ("x.csv", b"code,name\nRU,RU\n", "text/csv")},
     ).status_code == 403
     assert client.get("/api/v1/dictionaries/countries/records", headers=auth("viewer-token")).status_code == 200
+
+
+def test_editor_and_viewer_cannot_list_schemas() -> None:
+    client = make_client()
+    assert client.get("/api/v1/schemas", headers=auth("user-token")).status_code == 403
+    assert client.get("/api/v1/schemas", headers=auth("viewer-token")).status_code == 403
+    denied = client.post(
+        "/api/v1/dictionaries",
+        headers=auth("user-token"),
+        json={
+            "name": "regions",
+            "schema": "dicts",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+        },
+    )
+    assert denied.status_code == 403

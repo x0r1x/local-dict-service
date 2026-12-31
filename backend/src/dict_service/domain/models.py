@@ -54,6 +54,8 @@ class Dictionary:
     historized: bool = False
     valid_from_column: str = "valid_from_dttm"
     valid_to_column: str = "valid_to_dttm"
+    schema: str = ""
+    qualified_name: str = ""
 
 
 @dataclass

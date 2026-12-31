@@ -1,12 +1,26 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../shared/api/client";
 import type { FieldSchema } from "../../shared/api/types";
 import { emptyField } from "../../pages/WorkspacePage";
 import { SchemaEditor } from "./SchemaEditor";
 import { Button } from "../../shared/ui/button";
+import { FieldCombobox } from "../../shared/ui/field-combobox";
 import { FieldSelect } from "../../shared/ui/field-select";
 import { Input } from "../../shared/ui/input";
 import { Textarea } from "../../shared/ui/textarea";
+
+const SCHEMA_HINT =
+  "Схему создаёт администратор системы. Сервис схему не создаёт. В списке схемы, которые каталог показывает учётке сервиса. Начните вводить имя, чтобы отфильтровать список.";
+
+function defaultSchema(names: string[]) {
+  if (names.length === 1) {
+    return names[0];
+  }
+  if (names.includes("dicts")) {
+    return "dicts";
+  }
+  return names[0] || "";
+}
 
 export function CreateDictionaryForm({
   onCancel,
@@ -18,6 +32,9 @@ export function CreateDictionaryForm({
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [schema, setSchema] = useState("");
+  const [schemaInvalid, setSchemaInvalid] = useState(false);
+  const [schemas, setSchemas] = useState<string[]>([]);
   const [fields, setFields] = useState<FieldSchema[]>([
     { ...emptyField(), name: "code", primary_key: true, required: true },
     { ...emptyField(), name: "name", required: true },
@@ -28,9 +45,43 @@ export function CreateDictionaryForm({
   const [validFrom, setValidFrom] = useState("valid_from_dttm");
   const [validTo, setValidTo] = useState("valid_to_dttm");
 
+  async function loadSchemas() {
+    const listed = await api.listSchemas();
+    const names = listed.items.map((item) => item.name);
+    setSchemas(names);
+    setSchema((current) =>
+      current && names.includes(current) ? current : defaultSchema(names),
+    );
+    setSchemaInvalid(false);
+  }
+
+  useEffect(() => {
+    loadSchemas().catch((err: Error) => setError(err.message));
+  }, []);
+
+  const noSchemas = schemas.length === 0;
+
   return (
     <div className="flex flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
       <h2 className="text-2xl font-semibold">Новый справочник</h2>
+      {noSchemas && (
+        <div role="alert" className="text-destructive">
+          Нет разрешённых схем. Обратитесь к администратору системы.
+        </div>
+      )}
+      <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+        Схема
+        <FieldCombobox
+          testId="dict-schema"
+          items={schemas}
+          value={schema}
+          onValueChange={setSchema}
+          onInvalidChange={setSchemaInvalid}
+          disabled={noSchemas}
+          required
+        />
+        <span>{SCHEMA_HINT}</span>
+      </label>
       <div className="grid gap-3 md:grid-cols-2">
         <label className="flex flex-col gap-1 text-sm text-muted-foreground">
           Имя таблицы
@@ -124,10 +175,16 @@ export function CreateDictionaryForm({
       <div className="flex gap-2">
         <Button
           data-testid="create-submit"
+          disabled={noSchemas}
           onClick={async () => {
+            if (schemaInvalid || !schema || !schemas.includes(schema)) {
+              setError("Выберите схему из списка.");
+              return;
+            }
             try {
               const created = await api.createDictionary({
                 name,
+                schema,
                 title,
                 description,
                 fields,
@@ -140,10 +197,11 @@ export function CreateDictionaryForm({
               await onCreated(created.name);
             } catch (err) {
               setError((err as Error).message);
+              await loadSchemas().catch(() => undefined);
             }
           }}
         >
-          Создать Iceberg-таблицу
+          Создать справочник
         </Button>
         <Button
           variant="secondary"

@@ -41,25 +41,21 @@ services:
       - dictnet
 
   minio-init:
-    image: amazon/aws-cli:2.22.35
+    image: cgr.dev/chainguard/minio@sha256:e8f093ed06f689c29bc6eb714971b0ccbf9134b564a8dea129df3d7acfad55ab
     depends_on:
       minio:
         condition: service_healthy
     environment:
-      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
-      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
-      AWS_ENDPOINT_URL: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
       S3_BUCKET: ${S3_BUCKET:-warehouse}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        for i in $$(seq 1 40); do
-          aws --endpoint-url http://minio:9000 s3 mb s3://$$S3_BUCKET && exit 0
-          aws --endpoint-url http://minio:9000 s3 ls s3://$$S3_BUCKET && exit 0
-          sleep 3
-        done
-        exit 1
+      DICT_SERVICE_S3_ACCESS_KEY: ${DICT_SERVICE_S3_ACCESS_KEY:-dict-service}
+      DICT_SERVICE_S3_SECRET_KEY: ${DICT_SERVICE_S3_SECRET_KEY:-dict-service-secret}
+      POLICY_FILE: /policy/dict-service-schemas.json
+    volumes:
+      - ./minio/init.sh:/init.sh:ro
+      - ./minio/dict-service-schemas.json:/policy/dict-service-schemas.json:ro
+    entrypoint: ["/bin/sh", "/init.sh"]
     networks:
       - dictnet
 
@@ -85,7 +81,7 @@ services:
         -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://postgres:5432/${HIVE_DB_NAME:-metastore_db}
         -Djavax.jdo.option.ConnectionUserName=${HIVE_DB_USER:-hive}
         -Djavax.jdo.option.ConnectionPassword=${HIVE_DB_PASSWORD:-hive}
-        -Dhive.metastore.warehouse.dir=s3a://${S3_BUCKET:-warehouse}/
+        -Dhive.metastore.warehouse.dir=s3a://${S3_BUCKET:-warehouse}/default.db
     ports:
       - "127.0.0.1:9083:9083"
     healthcheck:
@@ -94,6 +90,23 @@ services:
       timeout: 5s
       retries: 30
       start_period: 40s
+    networks:
+      - dictnet
+
+  hive-init:
+    build:
+      context: ./hive
+    depends_on:
+      hive-metastore:
+        condition: service_healthy
+    environment:
+      HIVE_METASTORE_URIS: thrift://hive-metastore:9083
+      HIVE_CUSTOM_CONF_DIR: /opt/hive/custom-conf
+      S3_BUCKET: ${S3_BUCKET:-warehouse}
+    volumes:
+      - ./hive/init-schemas.sh:/opt/hive/init-schemas.sh:ro
+    entrypoint: ["/bin/bash", "/opt/hive/init-schemas.sh"]
+    restart: "no"
     networks:
       - dictnet
 
@@ -130,6 +143,8 @@ services:
     depends_on:
       hive-metastore:
         condition: service_healthy
+      hive-init:
+        condition: service_completed_successfully
       minio-init:
         condition: service_completed_successfully
       keycloak:
@@ -137,11 +152,10 @@ services:
     environment:
       HIVE_URI: thrift://hive-metastore:9083
       S3_ENDPOINT: http://minio:9000
-      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
-      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      S3_ACCESS_KEY: ${DICT_SERVICE_S3_ACCESS_KEY:-dict-service}
+      S3_SECRET_KEY: ${DICT_SERVICE_S3_SECRET_KEY:-dict-service-secret}
       S3_BUCKET: ${S3_BUCKET:-warehouse}
       S3_REGION: ${S3_REGION:-us-east-1}
-      DICT_NAMESPACE: ${DICT_NAMESPACE:-dicts}
       SEED_DEMO: ${SEED_DEMO:-true}
       BUSINESS_TIMEZONE: ${BUSINESS_TIMEZONE:-Europe/Moscow}
       APP_ENVIRONMENT: ${APP_ENVIRONMENT:-stand}

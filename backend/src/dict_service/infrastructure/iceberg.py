@@ -10,10 +10,11 @@ from typing import Any
 import boto3
 import pyarrow as pa
 from botocore.client import Config
+from botocore.exceptions import ClientError
 from pyiceberg.catalog import load_catalog
 from pyiceberg.exceptions import (
     CommitFailedException,
-    NamespaceAlreadyExistsError,
+    NoSuchNamespaceError,
     NoSuchTableError,
     TableAlreadyExistsError,
 )
@@ -33,9 +34,9 @@ from pyiceberg.types import (
 
 from dict_service.application.querying import apply_query
 from dict_service.config import Settings
-from dict_service.domain.errors import ConflictError, NotFoundError, PreconditionError, ValidationError
+from dict_service.domain.errors import ConflictError, ForbiddenError, NotFoundError, PreconditionError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType, RecordPage, SnapshotDiff, SnapshotInfo
-from dict_service.domain.validation import record_key
+from dict_service.domain.validation import record_key, validate_table_name
 from dict_service.infrastructure.hive_compat import patch_hive_client
 
 TYPE_MAP = {
@@ -73,6 +74,42 @@ REVERSE_TYPE = {
 
 UNIQUE_PROP = "dict.unique-fields"
 
+_ACCESS_DENIED_CODES = {
+    "AccessDenied",
+    "AccessDeniedException",
+    "Forbidden",
+    "UnauthorizedAccess",
+    "403",
+}
+_ACCESS_DENIED_NAMES = {"MetaException", "ForbiddenException", "AccessDeniedException"}
+_ACCESS_DENIED_TEXT = (
+    "accessdenied",
+    "access denied",
+    "not authorized",
+    "permission denied",
+    "forbidden",
+)
+
+
+def _is_access_denied(exc: BaseException) -> bool:
+    if isinstance(exc, PermissionError):
+        return True
+    if isinstance(exc, ClientError):
+        error = exc.response.get("Error") or {}
+        status = (exc.response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+        if str(error.get("Code", "")) in _ACCESS_DENIED_CODES or status == 403:
+            return True
+    if exc.__class__.__name__ in _ACCESS_DENIED_NAMES:
+        return True
+    text = str(exc).lower()
+    return any(token in text for token in _ACCESS_DENIED_TEXT)
+
+
+def _forbidden_from(exc: BaseException, schema: str | None = None) -> ForbiddenError:
+    if schema:
+        return ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.")
+    return ForbiddenError("Недостаточно прав на схему или префикс склада.")
+
 
 def _ensure_bucket(settings: Settings) -> None:
     client = boto3.client(
@@ -83,9 +120,17 @@ def _ensure_bucket(settings: Settings) -> None:
         region_name=settings.s3_region,
         config=Config(s3={"addressing_style": "path"}),
     )
-    names = [bucket["Name"] for bucket in client.list_buckets().get("Buckets", [])]
-    if settings.s3_bucket not in names:
-        client.create_bucket(Bucket=settings.s3_bucket)
+    try:
+        client.head_bucket(Bucket=settings.s3_bucket)
+    except ClientError as exc:
+        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        code = str(exc.response.get("Error", {}).get("Code", ""))
+        # Prefix-scoped ListBucket denies HeadBucket even when the warehouse exists.
+        if status == 403 or code in {"403", "AccessDenied", "Forbidden"}:
+            return
+        raise RuntimeError(f"Бакет склада {settings.s3_bucket} недоступен") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Бакет склада {settings.s3_bucket} недоступен") from exc
 
 
 def _summary_map(snapshot: Any) -> dict[str, str]:
@@ -159,10 +204,6 @@ class IcebergDictionaryStore:
                 "s3.region": settings.s3_region,
             },
         )
-        try:
-            self._local.catalog.create_namespace(settings.dict_namespace)
-        except NamespaceAlreadyExistsError:
-            pass
 
     def _retry_catalog(self, action):
         last_error: Exception | None = None
@@ -201,20 +242,85 @@ class IcebergDictionaryStore:
                     raise PreconditionError()
             yield
 
-    def _ident(self, name: str) -> str:
-        return f"{self._settings.dict_namespace}.{name}"
+    def list_allowed_schemas(self) -> list[str]:
+        names: list[str] = []
+        try:
+            idents = self._retry_catalog(lambda: self._catalog.list_namespaces())
+        except Exception:
+            return []
+        for ident in idents:
+            name = ident[0] if isinstance(ident, tuple) else str(ident)
+            if name not in names:
+                names.append(name)
+        return sorted(names)
+
+    def require_schema(self, schema: str) -> str:
+        schema = validate_table_name(schema)
+        allowed = self.list_allowed_schemas()
+        if not allowed:
+            raise ForbiddenError("Нет разрешённых схем. Обратитесь к администратору системы.")
+        if schema not in allowed:
+            raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.")
+        try:
+            self._catalog.load_namespace_properties(schema)
+        except Exception as exc:
+            raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.") from exc
+        return schema
+
+    def _ident(self, name: str, schema: str | None = None) -> str:
+        if schema:
+            return f"{schema}.{name}"
+        found_schema, _table = self._find_table(name)
+        return f"{found_schema}.{name}"
+
+    def _is_dictionary_table(self, table) -> bool:
+        return any(str(key).startswith("dict.") for key in table.metadata.properties)
+
+    def _schema_of(self, table) -> str:
+        props = table.metadata.properties
+        stored = props.get("dict.schema")
+        if stored:
+            return stored
+        ident = table.name()
+        if isinstance(ident, tuple) and len(ident) >= 2:
+            return str(ident[-2])
+        return ""
+
+    def _find_table(self, name: str):
+        matches: list[tuple[str, object]] = []
+        for schema in self.list_allowed_schemas():
+            try:
+                table = self._retry_catalog(lambda schema=schema: self._catalog.load_table(f"{schema}.{name}"))
+            except (NoSuchTableError, NoSuchNamespaceError):
+                continue
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc, schema) from exc
+                raise
+            if not self._is_dictionary_table(table):
+                continue
+            matches.append((self._schema_of(table) or schema, table))
+        if not matches:
+            raise NotFoundError(f"Справочник {name} не найден")
+        if len(matches) > 1:
+            raise ConflictError(f"Справочник {name} уже существует")
+        return matches[0]
 
     def _load(self, name: str):
-        try:
-            return self._retry_catalog(lambda: self._catalog.load_table(self._ident(name)))
-        except NoSuchTableError as exc:
-            raise NotFoundError(f"Справочник {name} не найден") from exc
+        _schema, table = self._find_table(name)
+        return table
 
     def _write(self, action):
         try:
             return self._retry_catalog(action)
         except CommitFailedException as exc:
             raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+        except ForbiddenError:
+            raise
+        except Exception as exc:
+            if _is_access_denied(exc):
+                raise _forbidden_from(exc) from exc
+            raise
 
     def _unique_from_props(self, table) -> set[str]:
         raw = table.metadata.properties.get(UNIQUE_PROP, "[]")
@@ -264,6 +370,7 @@ class IcebergDictionaryStore:
                 )
             )
         current = table.current_snapshot()
+        schema = self._schema_of(table)
         return Dictionary(
             name=name,
             title=props.get("dict.title", name),
@@ -275,6 +382,8 @@ class IcebergDictionaryStore:
             historized=historized,
             valid_from_column=valid_from,
             valid_to_column=valid_to,
+            schema=schema,
+            qualified_name=f"{schema}.{name}" if schema else name,
         )
 
     def _schema(self, fields: list[FieldSchema]) -> Schema:
@@ -323,45 +432,110 @@ class IcebergDictionaryStore:
             "dict.valid-from": dictionary.valid_from_column,
             "dict.valid-to": dictionary.valid_to_column,
             "dict.business-key": json.dumps([field.name for field in dictionary.fields if field.primary_key]),
+            "dict.schema": dictionary.schema,
             "format-version": "2",
         }
 
     def list_dictionaries(self) -> list[Dictionary]:
         result = []
-        for ident in self._retry_catalog(lambda: self._catalog.list_tables(self._settings.dict_namespace)):
-            name = ident[-1] if isinstance(ident, tuple) else str(ident).split(".")[-1]
-            result.append(self.get_dictionary(name))
+        seen: set[str] = set()
+        for schema in self.list_allowed_schemas():
+            try:
+                tables = self._retry_catalog(lambda schema=schema: self._catalog.list_tables(schema))
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc, schema) from exc
+                raise
+            for ident in tables:
+                name = ident[-1] if isinstance(ident, tuple) else str(ident).split(".")[-1]
+                if name in seen:
+                    continue
+                try:
+                    table = self._retry_catalog(lambda schema=schema, name=name: self._catalog.load_table(f"{schema}.{name}"))
+                except NoSuchTableError:
+                    continue
+                except Exception as exc:
+                    if _is_access_denied(exc):
+                        raise _forbidden_from(exc, schema) from exc
+                    raise
+                if not self._is_dictionary_table(table):
+                    continue
+                seen.add(name)
+                dictionary = self._to_dictionary(name, table)
+                if not dictionary.schema:
+                    dictionary.schema = schema
+                    dictionary.qualified_name = f"{schema}.{name}"
+                result.append(dictionary)
         return sorted(result, key=lambda item: item.name)
 
     def get_dictionary(self, name: str) -> Dictionary:
-        return self._to_dictionary(name, self._load(name))
+        schema, table = self._find_table(name)
+        dictionary = self._to_dictionary(name, table)
+        if not dictionary.schema:
+            dictionary.schema = schema
+            dictionary.qualified_name = f"{schema}.{name}"
+        return dictionary
 
     def create_dictionary(self, dictionary: Dictionary, *, author: str, comment: str) -> Dictionary:
-        location = f"{self._settings.warehouse_uri.rstrip('/')}/{self._settings.dict_namespace}/{dictionary.name}"
+        schema = self.require_schema(dictionary.schema)
+        dictionary.schema = schema
+        dictionary.qualified_name = f"{schema}.{dictionary.name}"
+        try:
+            self.get_dictionary(dictionary.name)
+        except NotFoundError:
+            pass
+        else:
+            raise ConflictError(f"Справочник {dictionary.name} уже существует")
+        props = self._catalog.load_namespace_properties(schema)
+        database_location = str(props.get("location") or props.get("LOCATION") or "").rstrip("/")
+        if not database_location:
+            raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.")
+        location = f"{database_location}/{dictionary.name}"
+        ident = f"{schema}.{dictionary.name}"
         self._pending_valid_from = dictionary.valid_from_column if dictionary.historized else None
+
         def create() -> None:
             try:
                 table = self._catalog.create_table(
-                    self._ident(dictionary.name),
+                    ident,
                     schema=self._schema(dictionary.fields),
                     location=location,
                     properties=self._table_properties(dictionary),
                 )
             except TableAlreadyExistsError:
-                table = self._catalog.load_table(self._ident(dictionary.name))
+                table = self._catalog.load_table(ident)
                 if table.current_snapshot() is not None:
                     raise
+            except ForbiddenError:
+                raise
+            except Exception as exc:
+                if "Transport not open" in str(exc) or exc.__class__.__name__ == "TTransportException":
+                    raise
+                refused = isinstance(exc, PermissionError) or exc.__class__.__name__ in {
+                    "MetaException",
+                    "NoSuchNamespaceError",
+                }
+                text = str(exc).lower()
+                if refused or "denied" in text or "permission" in text or "not authorized" in text or "forbidden" in text:
+                    raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.") from exc
+                raise
             if table.current_snapshot() is None:
                 empty = self._arrow(dictionary, [])
                 try:
                     table.append(empty, snapshot_properties=self._props(author, comment, "create"))
                 except CommitFailedException as exc:
                     raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+                except Exception as exc:
+                    if _is_access_denied(exc):
+                        raise _forbidden_from(exc, schema) from exc
+                    raise
 
         try:
             self._retry_catalog(create)
         except TableAlreadyExistsError as exc:
             raise ConflictError(f"Справочник {dictionary.name} уже существует") from exc
+        except ForbiddenError:
+            raise
         except Exception as exc:
             if "Transport not open" not in str(exc) and exc.__class__.__name__ != "TTransportException":
                 raise
@@ -380,11 +554,10 @@ class IcebergDictionaryStore:
         without_scheme = location.split("://", 1)[-1]
         bucket, _, prefix = without_scheme.partition("/")
         normalized = prefix.strip("/")
-        expected = f"{self._settings.dict_namespace}/{name}"
-        if bucket != self._settings.s3_bucket or normalized != expected or ".." in normalized.split("/"):
+        if bucket != self._settings.s3_bucket or not normalized or ".." in normalized.split("/"):
             raise ValidationError(
                 "Отказ очищать объекты вне префикса таблицы",
-                details={"location": location, "expected": f"{self._settings.s3_bucket}/{expected}"},
+                details={"location": location, "name": name},
             )
         client = boto3.client(
             "s3",
@@ -410,10 +583,22 @@ class IcebergDictionaryStore:
 
     def delete_dictionary(self, name: str) -> None:
         with self._lock(name):
-            table = self._load(name)
+            schema, table = self._find_table(name)
             location = table.location()
-            self._retry_catalog(lambda: self._catalog.drop_table(self._ident(name)))
-            self._purge_location(name, location)
+            try:
+                self._retry_catalog(lambda: self._catalog.drop_table(f"{schema}.{name}"))
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc, schema) from exc
+                raise
+            try:
+                self._purge_location(name, location)
+            except ConflictError:
+                raise
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise ConflictError("Не удалось очистить объекты таблицы в MinIO") from exc
+                raise
 
     def _schema_matches(self, actual: list[FieldSchema], expected: list[FieldSchema]) -> bool:
         if len(actual) != len(expected):
@@ -471,26 +656,31 @@ class IcebergDictionaryStore:
                 if any(any(part is None for part in key) for key in keys) or len(keys) != len(set(keys)):
                     raise ValidationError("Новый первичный ключ должен быть заполнен и уникален в текущих данных")
 
-            with table.update_schema(allow_incompatible_changes=True) as update:
-                for field in fields:
-                    previous = previous_field(field)
-                    if previous is None:
-                        update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
-                        continue
-                    # Updates address the current schema name; rename happens after them.
-                    if (previous.doc or "") != (field.description or ""):
-                        update.update_column(previous.name, doc=field.description or "")
-                    previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
-                    if previous_type and previous_type != field.type:
-                        update.update_column(previous.name, field_type=TYPE_MAP[field.type]())
-                    if previous.required and not field.required:
-                        update.make_column_optional(previous.name)
-                    if previous.name != field.name:
-                        update.rename_column(previous.name, field.name)
-                update.set_identifier_fields(*requested_pk)
-                for field in current_fields:
-                    if field.field_id not in matched_ids:
-                        update.delete_column(field.name)
+            try:
+                with table.update_schema(allow_incompatible_changes=True) as update:
+                    for field in fields:
+                        previous = previous_field(field)
+                        if previous is None:
+                            update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
+                            continue
+                        # Updates address the current schema name; rename happens after them.
+                        if (previous.doc or "") != (field.description or ""):
+                            update.update_column(previous.name, doc=field.description or "")
+                        previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
+                        if previous_type and previous_type != field.type:
+                            update.update_column(previous.name, field_type=TYPE_MAP[field.type]())
+                        if previous.required and not field.required:
+                            update.make_column_optional(previous.name)
+                        if previous.name != field.name:
+                            update.rename_column(previous.name, field.name)
+                    update.set_identifier_fields(*requested_pk)
+                    for field in current_fields:
+                        if field.field_id not in matched_ids:
+                            update.delete_column(field.name)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
 
             table = self._load(name)
             props = {UNIQUE_PROP: json.dumps(_unique_names(fields))}
@@ -498,8 +688,13 @@ class IcebergDictionaryStore:
                 props["dict.title"] = title
             if description is not None:
                 props["dict.description"] = description
-            with table.transaction() as txn:
-                txn.set_properties(props)
+            try:
+                with table.transaction() as txn:
+                    txn.set_properties(props)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
             table = self._load(name)
             dictionary = self._to_dictionary(name, table)
             self._write(
@@ -530,7 +725,12 @@ class IcebergDictionaryStore:
         table = self._load(name)
         resolved = snapshot_id
         if as_of is not None and resolved is None:
-            snapshot = table.snapshot_as_of_timestamp(int(_aware(as_of).timestamp() * 1000))
+            try:
+                snapshot = table.snapshot_as_of_timestamp(int(_aware(as_of).timestamp() * 1000))
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
             if snapshot is None:
                 return []
             resolved = snapshot.snapshot_id
@@ -539,7 +739,12 @@ class IcebergDictionaryStore:
             scan_kwargs["snapshot_id"] = resolved
         if row_filter is not None:
             scan_kwargs["row_filter"] = row_filter
-        arrow = table.scan(**scan_kwargs).to_arrow()
+        try:
+            arrow = table.scan(**scan_kwargs).to_arrow()
+        except Exception as exc:
+            if _is_access_denied(exc):
+                raise _forbidden_from(exc) from exc
+            raise
         cleaned = []
         for row in arrow.to_pylist():
             item = {}
@@ -714,10 +919,16 @@ class IcebergDictionaryStore:
 
     def list_snapshots(self, name: str) -> list[SnapshotInfo]:
         table = self._load(name)
-        current = table.current_snapshot()
+        try:
+            current = table.current_snapshot()
+            snapshots = list(table.snapshots())
+        except Exception as exc:
+            if _is_access_denied(exc):
+                raise _forbidden_from(exc) from exc
+            raise
         current_id = current.snapshot_id if current else None
         result = []
-        for snapshot in reversed(table.snapshots()):
+        for snapshot in reversed(snapshots):
             summary = _summary_map(snapshot)
             operation = summary.get("dict.operation") or summary.get("operation") or ""
             result.append(
@@ -770,13 +981,24 @@ class IcebergDictionaryStore:
             if snapshot.snapshot_id in seen or snapshot.parent_snapshot_id is None:
                 return False
             seen.add(snapshot.snapshot_id)
-            snapshot = table.snapshot_by_id(snapshot.parent_snapshot_id)
+            try:
+                snapshot = table.snapshot_by_id(snapshot.parent_snapshot_id)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
         return False
 
     def rollback(self, name: str, snapshot_id: int, *, author: str, comment: str) -> SnapshotInfo:
         with self._lock(name):
             table = self._load(name)
-            if table.snapshot_by_id(snapshot_id) is None:
+            try:
+                snapshot = table.snapshot_by_id(snapshot_id)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
+            if snapshot is None:
                 raise NotFoundError("Снимок не найден")
             current = table.current_snapshot()
             if current is not None and current.snapshot_id == snapshot_id:
@@ -789,6 +1011,10 @@ class IcebergDictionaryStore:
                 raise ConflictError(str(exc)) from exc
             except CommitFailedException as exc:
                 raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
             table = self._load(name)
             dictionary = self._to_dictionary(name, table)
             restored = self._rows(name, stringify=False)

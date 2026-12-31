@@ -85,29 +85,33 @@ def _fields(items) -> list[FieldSchema]:
 
 
 def _dict_out(item: Dictionary) -> DictionaryOut:
-    return DictionaryOut(
-        name=item.name,
-        title=item.title,
-        description=item.description,
-        fields=[
-            FieldOut(
-                name=field.name,
-                type=field.type,
-                required=field.required,
-                primary_key=field.primary_key,
-                unique=field.unique,
-                description=field.description,
-                field_id=field.field_id,
-                system=field.system,
-            )
-            for field in item.fields
-        ],
-        historized=item.historized,
-        valid_from_column=item.valid_from_column,
-        valid_to_column=item.valid_to_column,
-        location=item.location,
-        current_snapshot_id=str(item.current_snapshot_id) if item.current_snapshot_id is not None else None,
-        record_count=item.record_count,
+    return DictionaryOut.model_validate(
+        {
+            "name": item.name,
+            "schema": item.schema,
+            "qualified_name": item.qualified_name or (f"{item.schema}.{item.name}" if item.schema else item.name),
+            "title": item.title,
+            "description": item.description,
+            "fields": [
+                FieldOut(
+                    name=field.name,
+                    type=field.type,
+                    required=field.required,
+                    primary_key=field.primary_key,
+                    unique=field.unique,
+                    description=field.description,
+                    field_id=field.field_id,
+                    system=field.system,
+                )
+                for field in item.fields
+            ],
+            "historized": item.historized,
+            "valid_from_column": item.valid_from_column,
+            "valid_to_column": item.valid_to_column,
+            "location": item.location,
+            "current_snapshot_id": str(item.current_snapshot_id) if item.current_snapshot_id is not None else None,
+            "record_count": item.record_count,
+        }
     )
 
 
@@ -140,6 +144,14 @@ def me(principal: Annotated[Principal, Depends(get_principal)]) -> dict[str, Any
     return principal_payload(principal)
 
 
+@router.get("/schemas")
+def list_schemas(
+    principal: Annotated[Principal, Depends(require(Permission.DICT_CREATE))],
+    service: Annotated[DictionaryService, Depends(get_service)],
+) -> dict[str, list[dict[str, str]]]:
+    return {"items": [{"name": name} for name in service.list_schemas(principal)]}
+
+
 @router.get("/dictionaries", response_model=list[DictionaryOut])
 def list_dictionaries(
     principal: Annotated[Principal, Depends(require(Permission.DICT_LIST))],
@@ -165,6 +177,7 @@ def create_dictionary(
         validity_preset=payload.validity_preset,
         valid_from_column=payload.valid_from_column,
         valid_to_column=payload.valid_to_column,
+        schema=payload.schema_name,
     )
     return _dict_out(created)
 

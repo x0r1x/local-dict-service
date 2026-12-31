@@ -10,6 +10,7 @@ import boto3
 import httpx
 import pytest
 from botocore.client import Config
+from botocore.exceptions import ClientError
 from openpyxl import Workbook, load_workbook
 from pyiceberg.catalog import load_catalog
 from pyiceberg.exceptions import NoSuchTableError
@@ -205,7 +206,14 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     created = admin.request(
         "POST",
         "/api/v1/dictionaries",
-        json={"name": DICT, "title": "Товары", "description": "e2e", "fields": schema, "comment": "create products"},
+        json={
+            "name": DICT,
+            "schema": "dicts",
+            "title": "Товары",
+            "description": "e2e",
+            "fields": schema,
+            "comment": "create products",
+        },
     )
     assert created.status_code == 201, created.text
     keep = admin.request(
@@ -213,6 +221,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
         "/api/v1/dictionaries",
         json={
             "name": KEEP,
+            "schema": "dicts",
             "title": "Keep",
             "fields": [{"name": "code", "type": "string", "primary_key": True}],
             "comment": "create keep",
@@ -546,8 +555,8 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
             "uri": "thrift://127.0.0.1:19083",
             "warehouse": "s3a://warehouse/",
             "s3.endpoint": "http://127.0.0.1:19000",
-            "s3.access-key-id": "minioadmin",
-            "s3.secret-access-key": "minioadmin",
+            "s3.access-key-id": os.getenv("DICT_SERVICE_S3_ACCESS_KEY", "dict-service"),
+            "s3.secret-access-key": os.getenv("DICT_SERVICE_S3_SECRET_KEY", "dict-service-secret"),
             "s3.region": "us-east-1",
         },
     )
@@ -558,16 +567,148 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     client = boto3.client(
         "s3",
         endpoint_url="http://127.0.0.1:19000",
-        aws_access_key_id="minioadmin",
-        aws_secret_access_key="minioadmin",
+        aws_access_key_id=os.getenv("DICT_SERVICE_S3_ACCESS_KEY", "dict-service"),
+        aws_secret_access_key=os.getenv("DICT_SERVICE_S3_SECRET_KEY", "dict-service-secret"),
         region_name="us-east-1",
         config=Config(s3={"addressing_style": "path"}),
     )
-    gone = client.list_objects_v2(Bucket="warehouse", Prefix=f"dicts/{DICT}/")
+    gone = client.list_objects_v2(Bucket="warehouse", Prefix=f"dicts.db/{DICT}/")
     assert gone.get("KeyCount", 0) == 0
-    kept_objects = client.list_objects_v2(Bucket="warehouse", Prefix=f"dicts/{KEEP}/")
+    kept_objects = client.list_objects_v2(Bucket="warehouse", Prefix=f"dicts.db/{KEEP}/")
     assert kept_objects.get("KeyCount", 0) > 0
     assert location
     assert after_csv
     assert after_delete
     assert datetime.now(UTC)
+
+
+def test_stand_schemas_qualified_names_and_forbidden_create(stack: None) -> None:
+    admin = Api(_password_token("admin", "admin"))
+    editor = Api(_password_token("editor", "editor"))
+    viewer = Api(_password_token("viewer", "viewer"))
+
+    listed = admin.request("GET", "/api/v1/schemas")
+    assert listed.status_code == 200, listed.text
+    names = [item["name"] for item in listed.json()["items"]]
+    assert names == ["default", "dicts", "ops"]
+
+    countries = admin.request("GET", "/api/v1/dictionaries/countries")
+    assert countries.status_code == 200, countries.text
+    body = countries.json()
+    assert body["schema"] == "dicts"
+    assert body["qualified_name"] == "dicts.countries"
+
+    created = admin.request(
+        "POST",
+        "/api/v1/dictionaries",
+        json={
+            "name": "e2e_regions",
+            "schema": "ops",
+            "title": "Регионы",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+            "comment": "create in ops",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["schema"] == "ops"
+    assert created.json()["qualified_name"] == "ops.e2e_regions"
+    location = created.json()["location"]
+    assert location.endswith("/e2e_regions")
+    assert "/ops.db/" in location
+
+    missing_field = admin.request(
+        "POST",
+        "/api/v1/dictionaries",
+        json={
+            "name": "e2e_noschema",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+        },
+    )
+    assert missing_field.status_code == 422, missing_field.text
+    assert missing_field.headers["content-type"].startswith("application/problem+json")
+
+    unavailable = admin.request(
+        "POST",
+        "/api/v1/dictionaries",
+        json={
+            "name": "e2e_missing",
+            "schema": "missing_schema",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+        },
+    )
+    assert unavailable.status_code == 403, unavailable.text
+    assert unavailable.headers["content-type"].startswith("application/problem+json")
+    assert "недоступна" in unavailable.json()["detail"]
+
+    duplicate = admin.request(
+        "POST",
+        "/api/v1/dictionaries",
+        json={
+            "name": "e2e_regions",
+            "schema": "dicts",
+            "fields": [{"name": "code", "type": "string", "primary_key": True}],
+        },
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+    assert editor.request("GET", "/api/v1/schemas").status_code == 403
+    assert viewer.request("GET", "/api/v1/schemas").status_code == 403
+
+    logs = subprocess.run(
+        [*COMPOSE, "logs", "app"],
+        check=True,
+        cwd=ROOT / "deploy",
+        capture_output=True,
+        text=True,
+        env={**os.environ, "KEYCLOAK_PORT": "18081"},
+    )
+    assert "create_" + "namespace" not in logs.stdout
+    assert "create_" + "namespace" not in logs.stderr
+
+    deleted = admin.request(
+        "DELETE",
+        "/api/v1/dictionaries/e2e_regions",
+        headers={"If-Match": admin.etag("e2e_regions")},
+    )
+    assert deleted.status_code == 204, deleted.text
+
+
+def test_dict_service_minio_policy_and_ready(stack: None) -> None:
+    ready = httpx.get(f"{API}/api/v1/ready", timeout=10)
+    assert ready.status_code == 200, ready.text
+
+    service_key = os.getenv("DICT_SERVICE_S3_ACCESS_KEY", "dict-service")
+    service_secret = os.getenv("DICT_SERVICE_S3_SECRET_KEY", "dict-service-secret")
+    client = boto3.client(
+        "s3",
+        endpoint_url="http://127.0.0.1:19000",
+        aws_access_key_id=service_key,
+        aws_secret_access_key=service_secret,
+        region_name="us-east-1",
+        config=Config(s3={"addressing_style": "path"}),
+    )
+    with pytest.raises(ClientError):
+        client.put_object(Bucket="warehouse", Key="outside-allowed/probe", Body=b"probe")
+    with pytest.raises(ClientError):
+        client.list_buckets()
+    with pytest.raises(ClientError):
+        client.create_bucket(Bucket="dict-service-should-not-create")
+
+    probe = "dicts.db/probe-dict-service"
+    client.put_object(Bucket="warehouse", Key=probe, Body=b"ok")
+    assert client.get_object(Bucket="warehouse", Key=probe)["Body"].read() == b"ok"
+    client.delete_object(Bucket="warehouse", Key=probe)
+
+    root = boto3.client(
+        "s3",
+        endpoint_url="http://127.0.0.1:19000",
+        aws_access_key_id=os.getenv("MINIO_ROOT_USER", "minioadmin"),
+        aws_secret_access_key=os.getenv("MINIO_ROOT_PASSWORD", "minioadmin"),
+        region_name="us-east-1",
+        config=Config(s3={"addressing_style": "path"}),
+    )
+    leftover = root.list_objects_v2(Bucket="warehouse", Prefix="outside-allowed/probe")
+    assert leftover.get("KeyCount", 0) == 0
+    names = [item["Name"] for item in root.list_buckets().get("Buckets", [])]
+    assert "warehouse" in names
+    assert "dict-service-should-not-create" not in names

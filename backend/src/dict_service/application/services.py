@@ -48,7 +48,6 @@ class DictionaryService:
         query_engine: QueryEngine,
         importer: FileImporter,
         exporter: FileExporter,
-        namespace: str,
         business_timezone: str = "Europe/Moscow",
     ) -> None:
         self._repository = repository
@@ -56,7 +55,6 @@ class DictionaryService:
         self._query_engine = query_engine
         self._importer = importer
         self._exporter = exporter
-        self._namespace = namespace
         self._business_timezone = business_timezone
 
     def _ensure(self, principal: Principal, permission: Permission) -> None:
@@ -66,8 +64,13 @@ class DictionaryService:
     def ping(self) -> None:
         self._repository.list_dictionaries()
 
-    def _refresh(self, name: str, *, invalidate: bool = False) -> None:
-        self._query_engine.refresh_table(self._namespace, name, invalidate=invalidate)
+    def _refresh(self, name: str, *, invalidate: bool = False, schema: str | None = None) -> None:
+        resolved = schema if schema is not None else self._repository.get_dictionary(name).schema
+        self._query_engine.refresh_table(resolved, name, invalidate=invalidate)
+
+    def list_schemas(self, principal: Principal) -> list[str]:
+        self._ensure(principal, Permission.DICT_CREATE)
+        return self._repository.list_allowed_schemas()
 
     def list_dictionaries(self, principal: Principal) -> list[Dictionary]:
         self._ensure(principal, Permission.DICT_LIST)
@@ -90,8 +93,12 @@ class DictionaryService:
         validity_preset: str = "valid",
         valid_from_column: str | None = None,
         valid_to_column: str | None = None,
+        schema: str = "",
     ) -> Dictionary:
         self._ensure(principal, Permission.DICT_CREATE)
+        if not schema:
+            raise ValidationError("Поле schema обязательно")
+        schema = self._repository.require_schema(schema)
         business = validate_schema(fields)
         from_column, to_column = resolve_validity_columns(validity_preset, valid_from_column, valid_to_column)
         stored_fields = attach_system_fields(business, from_column, to_column) if historized else business
@@ -103,18 +110,21 @@ class DictionaryService:
             historized=historized,
             valid_from_column=from_column,
             valid_to_column=to_column,
+            schema=schema,
+            qualified_name=f"{schema}.{validate_table_name(name)}",
         )
         created = self._repository.create_dictionary(
             dictionary, author=principal.username, comment=comment or "create table"
         )
-        self._refresh(created.name, invalidate=True)
+        self._refresh(created.name, invalidate=True, schema=created.schema)
         return created
 
     def delete_dictionary(self, principal: Principal, name: str, expected_snapshot_id: SnapshotExpectation = None) -> None:
         self._ensure(principal, Permission.DICT_DELETE)
+        schema = self._repository.get_dictionary(name).schema
         with self._repository.exclusive_write(name, expected_snapshot_id):
             self._repository.delete_dictionary(name)
-        self._refresh(name, invalidate=True)
+        self._refresh(name, invalidate=True, schema=schema)
 
     def update_schema(
         self,

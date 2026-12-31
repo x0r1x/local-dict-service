@@ -61,3 +61,13 @@ docker compose up --build
 ## UI
 
 Tailwind v4 и shadcn. Интерфейс на русском (`frontend/index.html`, `lang="ru"`). Даты в UI: `DD.MM.YYYY`.
+
+## Схемы справочников
+
+Сервис схемы не создаёт. Разрешённые схемы — то, что каталог показывает технической учётке сервиса (`list_namespaces`). Права на схемы выдаёт администратор системы.
+
+На стенде Hive Metastore без авторизации, поэтому видны все базы: `dicts` и `ops` (их создаёт compose `hive-init` от администратора) и `default` (её создаёт сам Hive). `hive-init` задаёт LOCATION `default` = `s3a://warehouse/default.db`. Это свойство незащищённого стенда. `app` ходит в MinIO ключом `dict-service`, не root.
+
+В проде список задают гранты администратора. Минимум: Ranger select/update/create/drop/alter на разрешённые базы, без CREATE DATABASE; S3 — ListBucket с prefix, GetObject, PutObject, DeleteObject и multipart abort/list на location этих баз. Полный текст — [`docs/deployment/grants.md`](docs/deployment/grants.md).
+
+В форме создания справочника схему выбирают в combobox: можно ввести часть имени. Поиск только по списку каталога, новую схему из UI создать нельзя.

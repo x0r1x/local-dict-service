@@ -20,11 +20,13 @@ def _service() -> DictionaryService:
     settings = Settings(
         hive_uri=os.getenv("HIVE_URI", "thrift://localhost:9083"),
         s3_endpoint=os.getenv("S3_ENDPOINT", "http://localhost:9000"),
+        s3_access_key=os.getenv("S3_ACCESS_KEY", os.getenv("DICT_SERVICE_S3_ACCESS_KEY", "dict-service")),
+        s3_secret_key=os.getenv("S3_SECRET_KEY", os.getenv("DICT_SERVICE_S3_SECRET_KEY", "dict-service-secret")),
         seed_demo=False,
     )
     store = IcebergDictionaryStore(settings)
     files = TabularFileAdapter()
-    return DictionaryService(store, store, NoOpQueryEngine(), files, files, settings.dict_namespace)
+    return DictionaryService(store, store, NoOpQueryEngine(), files, files)
 
 
 @pytest.fixture(scope="module")
@@ -55,6 +57,7 @@ def test_unique_metadata_delete_filter_schema_and_rollback(service: DictionarySe
             FieldSchema("iso3", FieldType.STRING, required=True, unique=True),
         ],
         comment="create",
+        schema="dicts",
     )
     reloaded = service.get_dictionary(ADMIN, name)
     iso3 = next(field for field in reloaded.fields if field.name == "iso3")
@@ -149,6 +152,8 @@ def _prefix_keys(name: str) -> list[str]:
     settings = Settings(
         hive_uri=os.getenv("HIVE_URI", "thrift://localhost:9083"),
         s3_endpoint=os.getenv("S3_ENDPOINT", "http://localhost:9000"),
+        s3_access_key=os.getenv("S3_ACCESS_KEY", os.getenv("DICT_SERVICE_S3_ACCESS_KEY", "dict-service")),
+        s3_secret_key=os.getenv("S3_SECRET_KEY", os.getenv("DICT_SERVICE_S3_SECRET_KEY", "dict-service-secret")),
         seed_demo=False,
     )
     client = boto3.client(
@@ -161,7 +166,7 @@ def _prefix_keys(name: str) -> list[str]:
     )
     keys: list[str] = []
     paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix=f"{settings.dict_namespace}/{name}/"):
+    for page in paginator.paginate(Bucket=settings.s3_bucket, Prefix=f"dicts/{name}/"):
         keys.extend(item["Key"] for item in page.get("Contents", []))
     return keys
 
@@ -171,14 +176,14 @@ def test_snapshotless_table_is_listed_and_purged(service: DictionaryService) -> 
     _drop(service, name)
     store = service._repository
     store._catalog.create_table(
-        store._ident(name),
+        f"dicts.{name}",
         schema=store._schema(
             [
                 FieldSchema("code", FieldType.STRING, required=True, primary_key=True),
                 FieldSchema("name", FieldType.STRING, required=True),
             ]
         ),
-        location=f"{store._settings.warehouse_uri.rstrip('/')}/{store._settings.dict_namespace}/{name}",
+        location=f"{store._settings.warehouse_uri.rstrip('/')}/dicts/{name}",
         properties={"dict.title": "Без снимка", "format-version": "2"},
     )
     listed = service.list_dictionaries(ADMIN)

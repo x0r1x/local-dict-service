@@ -13,7 +13,7 @@ VIEWER = Principal("viewer", AppRole.VIEWER, {"preferred_username": "viewer"})
 def make_service() -> DictionaryService:
     store = InMemoryDictionaryStore()
     files = TabularFileAdapter()
-    return DictionaryService(store, store, NoOpQueryEngine(), files, files, "dicts")
+    return DictionaryService(store, store, NoOpQueryEngine(), files, files)
 
 
 def test_create_crud_and_history() -> None:
@@ -28,6 +28,7 @@ def test_create_crud_and_history() -> None:
             FieldSchema("name", FieldType.STRING, required=True),
         ],
         comment="create",
+        schema="dicts",
     )
     service.insert_record(USER, "countries", {"code": "RU", "name": "Россия"}, "insert")
     page = service.list_records(
@@ -51,6 +52,78 @@ def test_create_crud_and_history() -> None:
     assert page.items[0]["name"] == "Россия"
 
 
+class RecordingQueryEngine:
+    def __init__(self) -> None:
+        self.refreshed: list[tuple[str, str]] = []
+
+    def refresh_table(self, namespace: str, table: str, *, invalidate: bool = False) -> None:
+        self.refreshed.append((namespace, table))
+
+
+def make_schema_service(schemas: list[str], engine: RecordingQueryEngine | None = None) -> DictionaryService:
+    store = InMemoryDictionaryStore(schemas=schemas)
+    files = TabularFileAdapter()
+    return DictionaryService(store, store, engine or NoOpQueryEngine(), files, files)
+
+
+def test_list_schemas_requires_create_permission() -> None:
+    service = make_schema_service(["ops", "dicts"])
+    assert service.list_schemas(ADMIN) == ["dicts", "ops"]
+    try:
+        service.list_schemas(USER)
+        raise AssertionError("editor must not list schemas")
+    except ForbiddenError:
+        pass
+    try:
+        service.list_schemas(VIEWER)
+        raise AssertionError("viewer must not list schemas")
+    except ForbiddenError:
+        pass
+
+
+def test_create_dictionary_in_chosen_schema() -> None:
+    engine = RecordingQueryEngine()
+    service = make_schema_service(["default", "dicts", "ops"], engine)
+    created = service.create_dictionary(
+        ADMIN,
+        name="regions",
+        title="Регионы",
+        description="",
+        fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
+        comment="create",
+        schema="ops",
+    )
+    assert created.schema == "ops"
+    assert created.qualified_name == "ops.regions"
+    assert ("ops", "regions") in engine.refreshed
+
+
+def test_duplicate_dictionary_name_across_schemas() -> None:
+    service = make_schema_service(["dicts", "ops"])
+    service.create_dictionary(
+        ADMIN,
+        name="regions",
+        title="Регионы",
+        description="",
+        fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
+        comment="create",
+        schema="dicts",
+    )
+    try:
+        service.create_dictionary(
+            ADMIN,
+            name="regions",
+            title="Регионы",
+            description="",
+            fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
+            comment="create",
+            schema="ops",
+        )
+        raise AssertionError("same name in another schema must conflict")
+    except Exception as exc:
+        assert exc.__class__.__name__ == "ConflictError"
+
+
 def test_viewer_cannot_write() -> None:
     service = make_service()
     service.create_dictionary(
@@ -60,6 +133,7 @@ def test_viewer_cannot_write() -> None:
         description="",
         fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
         comment="create",
+        schema="dicts",
     )
     try:
         service.insert_record(VIEWER, "currencies", {"code": "RUB"}, "nope")
@@ -77,6 +151,7 @@ def test_user_cannot_rollback_or_change_schema() -> None:
         description="",
         fields=[FieldSchema("code", FieldType.STRING, primary_key=True)],
         comment="create",
+        schema="dicts",
     )
     try:
         service.rollback(USER, "currencies", created.current_snapshot_id or 1, "no")
@@ -109,6 +184,7 @@ def test_import_csv_preview_and_commit() -> None:
             FieldSchema("name", FieldType.STRING, required=True),
         ],
         comment="create",
+        schema="dicts",
     )
     content = "code,name\nKZ,Казахстан\n".encode()
     preview = service.preview_import(USER, "countries", "countries.csv", content)

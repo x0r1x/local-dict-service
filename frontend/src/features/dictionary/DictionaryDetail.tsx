@@ -12,6 +12,7 @@ import { Button } from "../../shared/ui/button";
 import { Card, CardContent } from "../../shared/ui/card";
 import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
 import { DisabledHint } from "../../shared/ui/disabled-hint";
+import { Input } from "../../shared/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../shared/ui/tabs";
 import { DictionaryHeader } from "./DictionaryHeader";
 
@@ -32,10 +33,16 @@ export function DictionaryDetail({
   const [bannerSnapshots, setBannerSnapshots] = useState<Snapshot[]>([]);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteName, setDeleteName] = useState("");
+  const [deleteImpact, setDeleteImpact] = useState<
+    | { status: "loading" }
+    | { status: "ready"; records: number | null; snapshots: number | null }
+  >({ status: "loading" });
   const [createRequest, setCreateRequest] = useState(0);
   const [schemaSaving, setSchemaSaving] = useState(false);
   const [importHintOpen, setImportHintOpen] = useState(false);
   const restoreFocus = useRef(false);
+  const deleteSeq = useRef(0);
   const importReasonId = useId();
   const snapshotOpen = Boolean(travel);
   const timeZone = getBusinessTimezone();
@@ -52,6 +59,9 @@ export function DictionaryDetail({
 
   useEffect(() => {
     setTab("records");
+    setConfirmDelete(false);
+    setDeleteName("");
+    deleteSeq.current += 1;
   }, [dictionary.name]);
 
   useEffect(() => {
@@ -86,6 +96,35 @@ export function DictionaryDetail({
     document.querySelector<HTMLElement>('[data-testid="tab-records"]')?.focus();
   }, [travel]);
 
+  function openDelete() {
+    const seq = ++deleteSeq.current;
+    setConfirmDelete(true);
+    setDeleteName("");
+    setDeleteImpact({ status: "loading" });
+    void Promise.allSettled([
+      api.getDictionary(dictionary.name),
+      api.listSnapshots(dictionary.name),
+    ]).then(([dictResult, snapResult]) => {
+      if (seq !== deleteSeq.current) return;
+      setDeleteImpact({
+        status: "ready",
+        records:
+          dictResult.status === "fulfilled"
+            ? (dictResult.value.record_count ?? null)
+            : null,
+        snapshots:
+          snapResult.status === "fulfilled"
+            ? snapResult.value.filter(
+                (item) => item.summary?.["dict.service"] !== "true",
+              ).length
+            : null,
+      });
+    });
+  }
+
+  const deleteReady = deleteImpact.status === "ready";
+  const deleteNameMatches = deleteName === dictionary.name;
+
   const opened = bannerSnapshots.find((item) => item.snapshot_id === travel);
   const travelLabel = opened
     ? `Открыт снимок от ${formatBusinessMoment(opened.timestamp, timeZone)} (${timeZone})`
@@ -111,7 +150,7 @@ export function DictionaryDetail({
           setTab("records");
           setCreateRequest((current) => current + 1);
         }}
-        onDelete={() => setConfirmDelete(true)}
+        onDelete={openDelete}
       />
       {!can(me.permissions, "dict.write_records") && (
         <p
@@ -331,17 +370,67 @@ export function DictionaryDetail({
       </Tabs>
       <ConfirmDialog
         open={confirmDelete}
-        title={`Удалить таблицу ${dictionary.title || dictionary.name}?`}
-        description="Таблица и её данные будут удалены."
-        onCancel={() => setConfirmDelete(false)}
-        onConfirm={() => {
+        title={`Удалить таблицу «${dictionary.title || dictionary.name}»?`}
+        description="Действие необратимо. Будут удалены таблица, все её записи и вся история снимков."
+        confirmLabel="Удалить таблицу"
+        confirmVariant="destructive"
+        confirmDisabled={!deleteReady || !deleteNameMatches}
+        onCancel={() => {
           setConfirmDelete(false);
+          setDeleteName("");
+        }}
+        onCloseAutoFocus={() => {
+          document
+            .querySelector<HTMLElement>('[data-testid="delete-dictionary"]')
+            ?.focus();
+        }}
+        onConfirm={() => {
+          if (!deleteReady || !deleteNameMatches) return;
+          setConfirmDelete(false);
+          setDeleteName("");
           api
             .deleteDictionary(dictionary.name)
             .then(onChanged)
             .catch((err: Error) => setError(err.message));
         }}
-      />
+      >
+        <div data-testid="delete-dict-impact" className="text-sm">
+          {deleteImpact.status === "loading" ? (
+            <p
+              data-testid="delete-dict-impact-loading"
+              role="status"
+              className="animate-pulse text-muted-foreground"
+            >
+              Загрузка…
+            </p>
+          ) : (
+            <ul className="list-disc space-y-1 pl-5">
+              <li>
+                Записей в таблице:{" "}
+                {deleteImpact.records === null
+                  ? "нет данных"
+                  : deleteImpact.records}
+              </li>
+              <li>
+                Снимков истории:{" "}
+                {deleteImpact.snapshots === null
+                  ? "нет данных"
+                  : deleteImpact.snapshots}
+              </li>
+            </ul>
+          )}
+        </div>
+        <label className="flex flex-col gap-1 text-sm break-all">
+          Для подтверждения введите имя таблицы {dictionary.name}
+          <Input
+            data-testid="delete-dict-name"
+            value={deleteName}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setDeleteName(event.target.value)}
+          />
+        </label>
+      </ConfirmDialog>
     </div>
   );
 }

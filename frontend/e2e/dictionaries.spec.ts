@@ -2,6 +2,7 @@ import { expect, test } from "./fixtures";
 import {
   chooseOption,
   confirmAction,
+  confirmDeleteDictionary,
   createDictionary,
   createSnapshotlessDictionary,
   login,
@@ -104,7 +105,13 @@ test("пустой справочник виден в каталоге и уда
     "В справочнике пока нет записей.",
   );
   await page.getByTestId("delete-dictionary").click();
-  await confirmAction(page, true);
+  await expect(page.getByTestId("delete-dict-impact")).toContainText(
+    "Записей в таблице: 0",
+  );
+  await expect(page.getByTestId("delete-dict-impact")).toContainText(
+    "Снимков истории: 0",
+  );
+  await confirmDeleteDictionary(page, name);
   await expect(page.getByTestId(`dict-link-${name}`)).toHaveCount(0);
   const tokenBody = new URLSearchParams({
     grant_type: "password",
@@ -133,14 +140,15 @@ test("удаление таблицы подтверждается и отмен
   await createDictionary(page, { name, historized: false });
   await page.getByTestId("delete-dictionary").click();
   await expect(page.getByRole("alertdialog")).toContainText(
-    `Удалить таблицу ${name}?`,
+    `Удалить таблицу «${name}»?`,
   );
+  await expect(page.getByTestId("delete-dict-name")).toBeVisible();
   await confirmAction(page, false);
   await expect(page.getByTestId(`dict-link-${name}`)).toBeVisible();
   await page.getByTestId("delete-dictionary").click();
   await expect(page.getByRole("alertdialog")).toContainText(
-    `Удалить таблицу ${name}?`,
+    `Удалить таблицу «${name}»?`,
   );
-  await confirmAction(page, true);
+  await confirmDeleteDictionary(page, name);
   await expect(page.getByTestId(`dict-link-${name}`)).toHaveCount(0);
 });

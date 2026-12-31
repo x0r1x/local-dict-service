@@ -40,6 +40,14 @@ export async function confirmAction(page: Page, accept: boolean) {
   await page.getByTestId(accept ? "confirm-accept" : "confirm-cancel").click();
 }
 
+export async function confirmDeleteDictionary(page: Page, name: string) {
+  await expect(page.getByTestId("delete-dict-impact")).toBeVisible();
+  await expect(page.getByTestId("delete-dict-impact-loading")).toHaveCount(0);
+  await page.getByTestId("delete-dict-name").fill(name);
+  await expect(page.getByTestId("confirm-accept")).toBeEnabled();
+  await page.getByTestId("confirm-accept").click();
+}
+
 export async function clickRowAction(page: Page, testId: string, index = 0) {
   await page.getByTestId("record-actions").nth(index).click();
   await page.getByTestId(testId).click();
@@ -79,10 +87,15 @@ export function visibleTestId(page: Page, testId: string) {
 export async function chooseTheme(page: Page, theme: "ops" | "dark") {
   const id = theme === "dark" ? "theme-dark" : "theme-ops";
   const visible = visibleTestId(page, id);
-  if ((await visible.count()) === 0) {
+  const openedMenu = (await visible.count()) === 0;
+  if (openedMenu) {
     await page.getByTestId("user-menu").click();
   }
   await visibleTestId(page, id).click();
+  if (openedMenu) {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("logout")).toBeHidden();
+  }
 }
 
 export async function openUserMenu(page: Page) {

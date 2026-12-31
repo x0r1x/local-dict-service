@@ -67,6 +67,7 @@ export function RecordsPanel({
   const [total, setTotal] = useState(0);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [effectiveAt, setEffectiveAt] = useState("");
   const [asOfMode, setAsOfMode] = useState<"date" | "datetime">("date");
   const [asOfDate, setAsOfDate] = useState("");
@@ -323,20 +324,25 @@ export function RecordsPanel({
     }
     if (snapshotId) params.set("snapshot_id", String(snapshotId));
     if (asOfMode === "date" && asOfDate) params.set("as_of_date", asOfDate);
-    if (asOfMode === "datetime" && asOfDttm) {
-      const utc = businessMomentToUtc(asOfDttm, getBusinessTimezone());
-      if (!utc) return;
-      params.set("as_of_dttm", utc);
-    }
     const seq = ++loadSeq.current;
-    const data = await api.listRecords(dictionary.name, params);
-    if (seq !== loadSeq.current) return;
-    setError("");
-    setRows(data.items);
-    setTotal(data.total);
-    setSelectedKeys([]);
-    setOpenActions(null);
-    setError("");
+    setLoading(true);
+    try {
+      if (asOfMode === "datetime" && asOfDttm) {
+        const utc = businessMomentToUtc(asOfDttm, getBusinessTimezone());
+        if (!utc) return;
+        params.set("as_of_dttm", utc);
+      }
+      const data = await api.listRecords(dictionary.name, params);
+      if (seq !== loadSeq.current) return;
+      setError("");
+      setRows(data.items);
+      setTotal(data.total);
+      setSelectedKeys([]);
+      setOpenActions(null);
+      setError("");
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
+    }
   }
   loadRef.current = load;
 
@@ -557,9 +563,26 @@ export function RecordsPanel({
         </div>
       </div>
       {error && (
-        <div className="text-destructive" data-testid="records-error">
-          {error}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="text-destructive" data-testid="records-error">
+            {error}
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            data-testid="records-retry"
+            onClick={() => {
+              load().catch((err: Error) => setError(err.message));
+            }}
+          >
+            Повторить
+          </Button>
         </div>
+      )}
+      {loading && (
+        <p data-testid="records-loading" role="status">
+          Загрузка…
+        </p>
       )}
       {dictionary.historized &&
         !panelOpen &&
@@ -654,7 +677,8 @@ export function RecordsPanel({
           </Table>
         </SheetContent>
       </Sheet>
-      {(dictionary.record_count ?? total) === 0 &&
+      {!loading &&
+        (dictionary.record_count ?? total) === 0 &&
         total === 0 &&
         !filteredEmpty && (
           <p
@@ -735,7 +759,11 @@ export function RecordsPanel({
           </Button>
         </div>
       )}
-      <Table data-testid="records-table" data-density={density}>
+      <Table
+        data-testid="records-table"
+        data-density={density}
+        aria-busy={loading}
+      >
         <TableHeader>
           <TableRow>
             <TableHead className={cellPad}>
@@ -899,30 +927,32 @@ export function RecordsPanel({
           ))}
         </TableBody>
       </Table>
-      <div className="flex items-center gap-2">
-        <Button
-          variant="secondary"
-          data-testid="page-prev"
-          disabled={page <= 1}
-          onClick={() => goToPage(page - 1)}
-        >
-          Назад
-        </Button>
-        <span
-          className="text-sm text-muted-foreground"
-          data-testid="page-status"
-        >
-          Стр. {page} · {total} записей
-        </span>
-        <Button
-          variant="secondary"
-          data-testid="page-next"
-          disabled={page * pageSize >= total}
-          onClick={() => goToPage(page + 1)}
-        >
-          Вперёд
-        </Button>
-      </div>
+      {!loading && (
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            data-testid="page-prev"
+            disabled={page <= 1}
+            onClick={() => goToPage(page - 1)}
+          >
+            Назад
+          </Button>
+          <span
+            className="text-sm text-muted-foreground"
+            data-testid="page-status"
+          >
+            Стр. {page} · {total} записей
+          </span>
+          <Button
+            variant="secondary"
+            data-testid="page-next"
+            disabled={page * pageSize >= total}
+            onClick={() => goToPage(page + 1)}
+          >
+            Вперёд
+          </Button>
+        </div>
+      )}
       <RecordPanel
         open={panelOpen}
         mode={panelMode}

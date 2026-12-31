@@ -12,6 +12,9 @@ import type {
 const etags = new Map<string, string>();
 
 async function readError(response: Response, fallback: string): Promise<Error> {
+  if (response.status >= 500) {
+    return new Error("Сервис временно недоступен. Повторите попытку.");
+  }
   const payload = await response.json().catch(() => ({ detail: fallback }));
   return new Error(payload.detail || payload.message || fallback);
 }

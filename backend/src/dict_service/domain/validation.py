@@ -8,6 +8,25 @@ from dict_service.domain.models import TYPE_PROMOTIONS, Dictionary, FieldSchema,
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 STRING_MAX = 1000
+TYPE_LABELS = {
+    FieldType.INT: "целое число",
+    FieldType.LONG: "целое число",
+    FieldType.FLOAT: "число",
+    FieldType.DOUBLE: "число",
+    FieldType.BOOLEAN: "да или нет",
+    FieldType.DATE: "дату в формате ДД.ММ.ГГГГ",
+    FieldType.TIMESTAMP: "дату и время",
+    FieldType.STRING: "строку",
+}
+
+
+def _type_error_message(field: FieldSchema) -> str:
+    if field.type == FieldType.BOOLEAN:
+        return f"Поле {field.name}: допустимо да или нет"
+    if field.type == FieldType.DATE:
+        return f"Поле {field.name}: введите дату в формате ДД.ММ.ГГГГ"
+    label = TYPE_LABELS.get(field.type, "корректное значение")
+    return f"Поле {field.name}: введите {label}"
 
 
 def validate_table_name(name: str) -> str:
@@ -91,8 +110,8 @@ def parse_value(field: FieldSchema, value: Any) -> Any:
                 return value
             return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError) as exc:
-        raise ValidationError(f"Поле {field.name}: некорректное значение для типа {field.type}") from exc
-    raise ValidationError(f"Неподдерживаемый тип поля {field.type}")
+        raise ValidationError(_type_error_message(field)) from exc
+    raise ValidationError(_type_error_message(field))
 
 
 def validate_record(dictionary: Dictionary, payload: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
@@ -171,7 +190,7 @@ def validate_schema_evolution(current: list[FieldSchema], updated: list[FieldSch
             matched_ids.add(previous.field_id)
         if previous.type != field.type and (previous.type, field.type) not in TYPE_PROMOTIONS:
             raise ValidationError(
-                f"Нельзя изменить тип поля {previous.name} с {previous.type} на {field.type}"
+                f"Нельзя изменить тип поля {previous.name} с {previous.type.value} на {field.type.value}"
             )
         if field.required and not previous.required:
             raise ValidationError(f"Нельзя сделать поле {field.name} обязательным")

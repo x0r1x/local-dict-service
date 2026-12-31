@@ -3,6 +3,7 @@ import {
   chooseOption,
   confirmAction,
   createDictionary,
+  chooseTheme,
   login,
   openCreatePanel,
   uniqueName,
@@ -47,11 +48,11 @@ test("тема сохраняется после перезагрузки, Swagg
   page,
 }) => {
   await login(page, "admin", "admin");
-  await page.getByTestId("theme-dark").click();
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.reload();
   await expect(page.locator("html")).toHaveClass(/dark/);
-  await page.getByTestId("theme-ops").click();
+  await chooseTheme(page, "ops");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   const popupPromise = page.waitForEvent("popup");
   await page.getByTestId("swagger-link").click();

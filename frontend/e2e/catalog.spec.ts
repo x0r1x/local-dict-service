@@ -1,6 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
-import { login, openDictionary, waitForSettledUi } from "./helpers";
+import {
+  chooseTheme,
+  login,
+  openDictionary,
+  waitForSettledUi,
+} from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
   await waitForSettledUi(page);
@@ -124,7 +129,7 @@ test("открытый каталог на узком экране проход�
   await page.getByTestId("catalog-menu").click();
   await expect(page.getByTestId("catalog-nav")).toBeVisible();
   await expectNoCriticalAxe(page);
-  await page.getByTestId("theme-dark").click();
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect
     .poll(async () =>
@@ -140,7 +145,7 @@ test("каталог проходит axe в обеих темах", async ({ pa
   await login(page, "admin", "admin");
   await page.getByTestId("catalog-search").fill("Товар");
   await expectNoCriticalAxe(page);
-  await page.getByTestId("theme-dark").click();
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect
     .poll(async () =>

@@ -1,6 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
-import { login, openDictionary, waitForSettledUi } from "./helpers";
+import {
+  chooseTheme,
+  login,
+  openDictionary,
+  visibleTestId,
+  waitForSettledUi,
+} from "./helpers";
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
   await waitForSettledUi(page);
@@ -16,7 +22,7 @@ async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
 test("каркас показывает стенд, крошки и строку состояния", async ({ page }) => {
   await login(page, "admin", "admin");
   await openDictionary(page, "countries");
-  await expect(page.getByTestId("environment-badge")).toHaveText("Стенд");
+  await expect(visibleTestId(page, "environment-badge")).toHaveText("Стенд");
   await expect(page.getByTestId("breadcrumbs")).toContainText("Справочники");
   await expect(page.getByTestId("breadcrumbs")).toContainText("Страны");
   await expect(page.getByTestId("app-footer")).toContainText("Стенд");
@@ -62,7 +68,7 @@ test("метка промышленного контура отличается 
     });
   });
   await login(page, "admin", "admin");
-  const badge = page.getByTestId("environment-badge");
+  const badge = visibleTestId(page, "environment-badge");
   await expect(badge).toHaveText("Пром");
   await expect(badge).toHaveAttribute("data-environment", "prod");
   const prodColor = await badge.evaluate(
@@ -70,10 +76,10 @@ test("метка промышленного контура отличается 
   );
   await page.unroute("**/api/v1/config");
   await page.reload();
-  await expect(page.getByTestId("environment-badge")).toHaveText("Стенд");
-  const standColor = await page
-    .getByTestId("environment-badge")
-    .evaluate((node) => getComputedStyle(node).backgroundColor);
+  await expect(visibleTestId(page, "environment-badge")).toHaveText("Стенд");
+  const standColor = await visibleTestId(page, "environment-badge").evaluate(
+    (node) => getComputedStyle(node).backgroundColor,
+  );
   expect(prodColor).not.toBe(standColor);
 });
 
@@ -96,7 +102,7 @@ test("каркас проходит axe в обеих темах и на узк�
 }) => {
   await login(page, "admin", "admin");
   await expectNoCriticalAxe(page);
-  await page.getByTestId("theme-dark").click();
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect
     .poll(async () =>
@@ -107,7 +113,7 @@ test("каркас проходит axe в обеих темах и на узк�
     .toBe("rgb(30, 159, 233)");
   await expectNoCriticalAxe(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByTestId("environment-badge")).toBeVisible();
+  await expect(page.getByTestId("footer-environment")).toBeVisible();
   await expect(page.getByTestId("app-footer")).toBeVisible();
   await expect(page.getByTestId("records-table")).toBeVisible();
   await expect(page.getByTestId("catalog-menu")).toBeVisible();
@@ -125,6 +131,6 @@ test("конфиг без полей каркаса не показывает п
     });
   });
   await login(page, "admin", "admin");
-  await expect(page.getByTestId("environment-badge")).toHaveText("Стенд");
+  await expect(visibleTestId(page, "environment-badge")).toHaveText("Стенд");
   await expect(page.getByTestId("footer-version")).toContainText("1.0.0");
 });

@@ -3,6 +3,7 @@ import { expect, test } from "./fixtures";
 import {
   chooseOption,
   createDictionary,
+  chooseTheme,
   login,
   openDictionary,
   uniqueName,
@@ -87,7 +88,7 @@ test("панель таблицы проходит axe в обеих темах 
   await login(page, "admin", "admin");
   await openDictionary(page, "countries");
   await expectNoCriticalAxe(page);
-  await page.getByTestId("theme-dark").click();
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.waitForTimeout(300);
   await expectNoCriticalAxe(page);
@@ -318,9 +319,7 @@ test("axe панели в обеих темах на широком и узко�
   await expectNoCriticalAxe(page);
   await page.keyboard.press("Escape");
   for (const theme of ["ops", "dark"] as const) {
-    await page
-      .getByTestId(theme === "dark" ? "theme-dark" : "theme-ops")
-      .click();
+    await chooseTheme(page, theme);
     await page.setViewportSize({ width: 1440, height: 900 });
     await expectNoCriticalAxe(page);
     await page.setViewportSize({ width: 390, height: 844 });

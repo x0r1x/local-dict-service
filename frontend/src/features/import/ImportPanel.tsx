@@ -217,8 +217,8 @@ export function ImportPanel({
             {validation.rejected_rows}
           </div>
           {validation.errors.map((item) => (
-            <div key={item.row} className="text-destructive">
-              Строка {item.row}: {item.message}
+            <div key={String(item.row)} className="text-destructive">
+              Строка {String(item.row)}: {String(item.message)}
             </div>
           ))}
         </div>

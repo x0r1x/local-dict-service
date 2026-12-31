@@ -10,6 +10,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "tsc -b --pretty false",
+    "generate:api": "openapi-typescript ../docs/openapi.json -o src/shared/api/generated/schema.d.ts",
     "test:unit": "vitest run",
     "test:e2e": "playwright test"
   },
@@ -48,6 +49,7 @@
     "eslint-plugin-boundaries": "7.4.5",
     "eslint-plugin-react-hooks": "7.1.1",
     "jsdom": "31.3.0",
+    "openapi-typescript": "7.13.0",
     "prettier": "^3.10.3",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "shadcn": "^4.24.1",

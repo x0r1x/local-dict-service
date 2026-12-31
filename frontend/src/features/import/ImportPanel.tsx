@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { toast } from "sonner";
 import { api } from "../../shared/api/client";
 import type {
   Dictionary,
@@ -167,9 +168,25 @@ export function ImportPanel({
                     "импорт",
                     effective || "",
                   );
+                  toast.success("Импорт выполнен");
                   await onDone();
                 } catch (err) {
-                  setError((err as Error).message);
+                  const rows = (
+                    err as Error & {
+                      importErrors?: { row: number; message: string }[];
+                    }
+                  ).importErrors;
+                  if (rows?.length) {
+                    setError("");
+                    setValidation({
+                      valid: false,
+                      accepted_rows: 0,
+                      rejected_rows: rows.length,
+                      errors: rows,
+                    });
+                  } else {
+                    setError((err as Error).message);
+                  }
                 }
               }}
             >

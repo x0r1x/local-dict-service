@@ -11,6 +11,23 @@ import type {
 
 const etags = new Map<string, string>();
 
+export function importCommitErrors(
+  payload: unknown,
+): { row: number; message: string }[] | null {
+  if (!payload || typeof payload !== "object") return null;
+  const body = payload as {
+    details?: { errors?: unknown };
+    errors?: { errors?: unknown };
+  };
+  if (Array.isArray(body.details?.errors)) {
+    return body.details.errors as { row: number; message: string }[];
+  }
+  if (Array.isArray(body.errors?.errors)) {
+    return body.errors.errors as { row: number; message: string }[];
+  }
+  return null;
+}
+
 async function readError(response: Response, fallback: string): Promise<Error> {
   if (response.status >= 500) {
     return new Error("Сервис временно недоступен. Повторите попытку.");
@@ -242,7 +259,25 @@ export const api = {
       body,
     });
     if (!response.ok) {
-      throw await readError(response, "Импорт отклонён");
+      if (response.status >= 500) {
+        throw await readError(response, "Импорт отклонён");
+      }
+      const payload = await response
+        .json()
+        .catch(() => ({ detail: "Импорт отклонён" }));
+      const rows = importCommitErrors(payload);
+      const detail =
+        payload &&
+        typeof payload === "object" &&
+        "detail" in payload &&
+        typeof (payload as { detail?: unknown }).detail === "string"
+          ? (payload as { detail: string }).detail
+          : "Импорт отклонён";
+      const error = new Error(detail) as Error & {
+        importErrors?: { row: number; message: string }[];
+      };
+      if (rows) error.importErrors = rows;
+      throw error;
     }
     await request<Dictionary>(`/api/v1/dictionaries/${name}`);
     return (await response.json()) as ImportValidation;

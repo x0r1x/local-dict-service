@@ -225,3 +225,41 @@ def test_snapshotless_table_is_listed_and_purged(service: DictionaryService) -> 
     listed_after = client.get("/api/v1/dictionaries", headers=headers)
     assert all(item["name"] != name for item in listed_after.json())
     assert _prefix_keys(name) == []
+
+
+def test_scd2_record_count_is_current_records_not_versions(service: DictionaryService) -> None:
+    name = "it_scd2_count"
+    _drop(service, name)
+    service.create_dictionary(
+        ADMIN,
+        name=name,
+        title="Счётчик",
+        description="",
+        fields=[
+            FieldSchema("sku", FieldType.STRING, required=True, primary_key=True),
+            FieldSchema("title", FieldType.STRING, required=True),
+        ],
+        comment="create",
+        schema="dicts",
+        historized=True,
+    )
+    service.insert_record(
+        ADMIN, name, {"sku": "A-1", "title": "v1"}, "insert", effective_at="2024-06-09T09:00:00"
+    )
+    service.update_record(
+        ADMIN,
+        name,
+        {"sku": "A-1"},
+        {"sku": "A-1", "title": "v2"},
+        "update",
+        effective_at="2024-06-12T09:00:00",
+    )
+    try:
+        listed = next(item for item in service.list_dictionaries(ADMIN) if item.name == name)
+        fetched = service.get_dictionary(ADMIN, name)
+        history = service.record_history(ADMIN, name, {"sku": "A-1"})
+        assert len(history) == 2
+        assert listed.record_count == 1
+        assert fetched.record_count == 1
+    finally:
+        _drop(service, name)

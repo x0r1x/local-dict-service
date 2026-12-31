@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -280,3 +283,113 @@ def test_schemas_query_parameter_is_not_used():
     assert listed.status_code == 200
     names = [item["name"] for item in listed.json()["items"]]
     assert names == ["default", "dicts", "ops"]
+
+
+def _etag(client: TestClient, name: str) -> str:
+    return client.get(f"/api/v1/dictionaries/{name}", headers=ADMIN).headers["etag"]
+
+
+def _create_historized(client: TestClient, name: str, fields: list[dict]) -> None:
+    created = client.post(
+        "/api/v1/dictionaries",
+        headers=ADMIN,
+        json={"name": name, "schema": "dicts", "historized": True, "fields": fields},
+    )
+    assert created.status_code == 201
+
+
+def _insert(client: TestClient, name: str, values: dict, effective_at: str) -> None:
+    response = client.post(
+        f"/api/v1/dictionaries/{name}/records",
+        headers={**ADMIN, "If-Match": _etag(client, name)},
+        json={"values": values, "comment": "insert", "effective_at": effective_at},
+    )
+    assert response.status_code == 201
+
+
+def _history_schema_has_envelope(spec: dict) -> bool:
+    blob = json.dumps(spec["paths"]["/api/v1/dictionaries/{name}/records/history"])
+    return '"day"' in blob and '"record"' in blob
+
+
+def _history_description_mentions_envelope(spec: dict) -> bool:
+    history = spec["paths"]["/api/v1/dictionaries/{name}/records/history"]["get"]
+    description = history["responses"]["200"]["description"]
+    return "granularity=day" in description and "day" in description and "record" in description
+
+
+def test_history_day_returns_envelopes_and_version_stays_flat() -> None:
+    client = make_client()
+    _create_historized(
+        client,
+        "products",
+        [
+            {"name": "sku", "type": "string", "primary_key": True, "required": True},
+            {"name": "title", "type": "string", "required": True},
+        ],
+    )
+    _insert(client, "products", {"sku": "A-1", "title": "v1"}, "2024-06-09T09:00:00Z")
+    day = client.get(
+        "/api/v1/dictionaries/products/records/history?sku=A-1&granularity=day",
+        headers=ADMIN,
+    )
+    assert day.status_code == 200
+    payload = day.json()
+    assert payload
+    assert all(set(item) == {"day", "record"} for item in payload)
+    assert payload[0]["day"] == "2024-06-09"
+    assert payload[0]["record"]["sku"] == "A-1"
+    assert payload[0]["record"]["title"] == "v1"
+    version = client.get(
+        "/api/v1/dictionaries/products/records/history?sku=A-1&granularity=version",
+        headers=ADMIN,
+    )
+    assert version.status_code == 200
+    rows = version.json()
+    assert rows
+    assert all("record" not in item and item["sku"] == "A-1" for item in rows)
+    default = client.get("/api/v1/dictionaries/products/records/history?sku=A-1", headers=ADMIN)
+    assert default.status_code == 200
+    assert all("record" not in item and "sku" in item for item in default.json())
+
+
+def test_history_day_keeps_primary_key_named_day() -> None:
+    client = make_client()
+    _create_historized(
+        client,
+        "calendar",
+        [
+            {"name": "day", "type": "string", "primary_key": True, "required": True},
+            {"name": "title", "type": "string", "required": True},
+        ],
+    )
+    _insert(client, "calendar", {"day": "2024-01-01", "title": "v1"}, "2024-06-09T09:00:00Z")
+    day = client.get(
+        "/api/v1/dictionaries/calendar/records/history?day=2024-01-01&granularity=day",
+        headers=ADMIN,
+    )
+    assert day.status_code == 200
+    payload = day.json()
+    assert payload
+    assert payload[0]["record"]["day"] == "2024-01-01"
+    assert payload[0]["day"] == "2024-06-09"
+    versions = client.get(
+        "/api/v1/dictionaries/calendar/records/history?day=2024-01-01&granularity=version",
+        headers=ADMIN,
+    )
+    assert versions.status_code == 200
+    assert versions.json()[0]["day"] == "2024-01-01"
+
+
+def test_openapi_history_describes_day_envelope() -> None:
+    client = make_client()
+    live = client.get("/api/v1/openapi.json")
+    assert live.status_code == 200
+    live_spec = live.json()
+    openapi_path = Path(__file__).resolve().parents[3] / "docs" / "openapi.json"
+    file_spec = json.loads(openapi_path.read_text())
+    for spec in (live_spec, file_spec):
+        assert _history_schema_has_envelope(spec)
+        assert _history_description_mentions_envelope(spec)
+        history = spec["paths"]["/api/v1/dictionaries/{name}/records/history"]["get"]
+        assert "granularity=version" in history["responses"]["200"]["description"]

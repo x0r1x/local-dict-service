@@ -195,8 +195,9 @@ def test_scd2_as_of_date_returns_last_intraday_version() -> None:
     assert end_of_day[0]["title"] == "v4"
     assert strategy.read_as_of(DICTIONARY, rows, datetime(2024, 6, 10, 11, 0))[0]["title"] == "v2"
     daily = strategy.history_by_day(DICTIONARY, rows)
-    assert daily[0]["title"] == "v4"
-    assert {row["title"] for row in daily} == {"v4"}
+    assert daily[0]["record"]["title"] == "v4"
+    assert {row["record"]["title"] for row in daily} == {"v4"}
+    assert all(set(item) == {"day", "record"} for item in daily)
 
 
 def test_scd2_same_day_open_and_close_is_absent_at_end_of_day() -> None:
@@ -313,3 +314,83 @@ def test_scd2_rejects_identical_timestamps() -> None:
             author="a",
             comment="",
         )
+
+
+def test_history_by_day_wraps_day_and_skips_absent_days() -> None:
+    strategy = Scd2Strategy("Europe/Moscow")
+    rows = _apply(
+        [],
+        strategy.plan_insert(
+            DICTIONARY,
+            [],
+            {"sku": "A-1", "title": "v1"},
+            effective_at=datetime(2024, 6, 9, 9, 0),
+            author="a",
+            comment="",
+        ),
+    )
+    rows = _apply(
+        rows,
+        strategy.plan_delete(
+            DICTIONARY,
+            rows,
+            {"sku": "A-1"},
+            effective_at=datetime(2024, 6, 10, 12, 0),
+            author="a",
+            comment="",
+        ),
+    )
+    rows = _apply(
+        rows,
+        strategy.plan_insert(
+            DICTIONARY,
+            rows,
+            {"sku": "A-1", "title": "v2"},
+            effective_at=datetime(2024, 6, 12, 9, 0),
+            author="a",
+            comment="",
+        ),
+    )
+    daily = strategy.history_by_day(DICTIONARY, rows)
+    days = [item["day"] for item in daily]
+    assert date(2024, 6, 10).isoformat() not in days
+    assert date(2024, 6, 11).isoformat() not in days
+    assert days[0] == "2024-06-09"
+    assert "2024-06-12" in days
+    assert all(set(item) == {"day", "record"} for item in daily)
+    assert all(item["record"]["sku"] == "A-1" for item in daily)
+    assert all("day" not in item["record"] for item in daily)
+    by_day = {item["day"]: item["record"]["title"] for item in daily}
+    assert by_day["2024-06-09"] == "v1"
+    assert by_day["2024-06-12"] == "v2"
+
+
+def test_history_by_day_keeps_user_field_named_day() -> None:
+    fields = attach_system_fields(
+        [
+            FieldSchema("day", FieldType.STRING, primary_key=True),
+            FieldSchema("title", FieldType.STRING, required=True),
+        ],
+        "valid_from_dttm",
+        "valid_to_dttm",
+    )
+    dictionary = Dictionary(
+        name="calendar",
+        title="Календарь",
+        description="",
+        fields=fields,
+        historized=True,
+    )
+    strategy = Scd2Strategy("Europe/Moscow")
+    inserted = strategy.plan_insert(
+        dictionary,
+        [],
+        {"day": "2024-01-01", "title": "v1"},
+        effective_at=datetime(2024, 6, 9, 9, 0),
+        author="a",
+        comment="",
+    )
+    daily = strategy.history_by_day(dictionary, list(inserted.inserts))
+    assert daily[0]["record"]["day"] == "2024-01-01"
+    assert daily[0]["day"] == "2024-06-09"
+    assert set(daily[0]) == {"day", "record"}

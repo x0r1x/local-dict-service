@@ -156,3 +156,51 @@ test("каталог проходит axe в обеих темах", async ({ pa
     .toBe("rgb(30, 159, 233)");
   await expectNoCriticalAxe(page);
 });
+
+async function catalogCount(
+  page: import("@playwright/test").Page,
+  name: string,
+) {
+  const text = await page.getByTestId(`dict-link-${name}`).innerText();
+  const match = text.match(/·\s*(\d+)\s*$/m);
+  expect(match, text).toBeTruthy();
+  return Number(match![1]);
+}
+
+async function tableCount(page: import("@playwright/test").Page) {
+  const text = await page.getByTestId("page-status").innerText();
+  const match = text.match(/(\d+)\s+записей/);
+  expect(match, text).toBeTruthy();
+  return Number(match![1]);
+}
+
+test("счётчик каталога SCD2 равен текущим записям", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "products");
+  await expect(page.getByTestId("page-status")).toBeVisible();
+  const current = await tableCount(page);
+  const catalog = await catalogCount(page, "products");
+  expect(current).toBeGreaterThan(0);
+  expect(catalog).toBe(current);
+  await expect(page.getByTestId("dict-link-products")).not.toContainText(
+    `· ${current + 1}`,
+  );
+});
+
+test("счётчик каталога SCD1 совпадает с таблицей", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await expect(page.getByTestId("page-status")).toBeVisible();
+  const current = await tableCount(page);
+  expect(await catalogCount(page, "countries")).toBe(current);
+});
+
+test("счётчик каталога SCD2 на 390 равен текущим записям", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  await openDictionary(page, "products");
+  const current = await tableCount(page);
+  await page.getByTestId("catalog-menu").click();
+  await expect(page.getByTestId("catalog-nav")).toBeVisible();
+  expect(await catalogCount(page, "products")).toBe(current);
+});

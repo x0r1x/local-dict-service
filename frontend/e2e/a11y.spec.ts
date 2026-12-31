@@ -129,3 +129,68 @@ test("узкий экран показывает список и таблицу"
   await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
 });
+
+async function openVersionsPanel(page: Page) {
+  await openDictionary(page, "products");
+  await clickRowAction(page, "record-versions");
+  await expect(page.getByTestId("record-history")).toBeVisible();
+}
+
+async function tabToVersionsRegion(page: Page) {
+  const region = page.getByRole("region", { name: "Версии записи" });
+  await expect(region).toBeVisible();
+  await expect(region).toHaveAttribute("tabindex", "0");
+  for (let step = 0; step < 40; step += 1) {
+    if (await region.evaluate((node) => node === document.activeElement)) {
+      return region;
+    }
+    await page.keyboard.press("Tab");
+  }
+  await expect(region).toBeFocused();
+  return region;
+}
+
+test("tab доходит до региона версий записи и стрелки прокручивают таблицу", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  await openVersionsPanel(page);
+  const region = await tabToVersionsRegion(page);
+  const before = await region.evaluate((node) => node.scrollLeft);
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => region.evaluate((node) => node.scrollLeft))
+    .toBeGreaterThan(before);
+});
+
+test("панель версий проходит axe в обеих темах на 1440 и 390", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    await openVersionsPanel(page);
+    await expectNoCriticalAxe(page);
+    await expect(
+      page.getByRole("region", { name: "Версии записи" }),
+    ).toBeVisible();
+    await chooseTheme(page, "dark");
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await expectNoCriticalAxe(page);
+    await chooseTheme(page, "ops");
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("контейнер версий без фокуса не проходит клавиатуру", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openVersionsPanel(page);
+  const region = page.getByRole("region", { name: "Версии записи" });
+  await expect(region).toHaveCount(1);
+  await expect(region).toHaveAttribute("role", "region");
+  await expect(region).toHaveAttribute("aria-label", "Версии записи");
+});

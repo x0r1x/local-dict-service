@@ -76,6 +76,8 @@ export function RecordPanel({
       document.getElementById(`field-${first.name}`)?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
+    // Фокус ставится при открытии панели; fields и summaryErrors читаются в этот момент.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- focus only when the panel opens
   }, [open, mode, lockKey]);
 
   return (

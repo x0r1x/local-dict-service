@@ -451,6 +451,8 @@ export function RecordsPanel({
       if (seq === loadSeq.current) setLoading(false);
     }
   }
+  // Асинхронные обработчики читают актуальную load; запись в ref после рендера дала бы устаревшее замыкание.
+  // eslint-disable-next-line react-hooks/refs -- keep latest load for event handlers
   loadRef.current = load;
 
   async function goToPage(next: number) {
@@ -469,7 +471,10 @@ export function RecordsPanel({
   }, [dictionary.name, dictionary.current_snapshot_id]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reload records for the current table slice
     load().catch((err: Error) => setError(err.message));
+    // load замыкает search/filter и меняется каждый рендер; эффект держит текущий набор зависимостей среза.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on table slice fields only
   }, [
     dictionary.name,
     page,
@@ -494,12 +499,16 @@ export function RecordsPanel({
 
   useEffect(() => {
     if (!createRequest) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- open create panel from parent request
     openCreatePanel();
     onCreateHandled?.();
+    // openCreatePanel и onCreateHandled меняются каждый рендер; запрос обрабатывается по createRequest.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- react only to createRequest
   }, [createRequest]);
 
   useEffect(() => {
     if (panelOpen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- keep panel mounted until exit animation ends
       setPanelExited(false);
       return;
     }

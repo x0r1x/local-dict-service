@@ -42,6 +42,7 @@ export function DateTimeField({
   const selectedOk = selected && !Number.isNaN(selected.getTime());
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- close calendar when the field is disabled
     if (disabled) setOpen(false);
   }, [disabled]);
 

@@ -50,7 +50,10 @@ export function WorkspacePage({
   }
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load catalog on mount
     reload().catch((err: Error) => setError(err.message));
+    // reload замыкает selected и timeZone; повторный запуск на каждом рендере сбрасывал бы каталог.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load catalog once on mount
   }, []);
 
   useEffect(() => {
@@ -100,7 +103,7 @@ export function WorkspacePage({
 
   return (
     <div
-      className={`flex h-screen flex-col overflow-hidden bg-background text-foreground ${theme === "dark" ? "theme-dark" : "theme-ops"}`}
+      className="flex h-screen flex-col overflow-hidden bg-background text-foreground"
       data-testid="app-shell"
     >
       <AppHeader

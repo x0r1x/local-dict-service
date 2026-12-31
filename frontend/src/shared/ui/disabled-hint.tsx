@@ -15,6 +15,8 @@ export function DisabledHint({
   const groupRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
+  // Обработчик Escape читает openRef; запись во время рендера сохраняет текущее поведение подсказки.
+  // eslint-disable-next-line react-hooks/refs -- keep latest open flag for Escape capture
   openRef.current = open;
 
   useEffect(() => {

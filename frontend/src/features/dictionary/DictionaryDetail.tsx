@@ -48,6 +48,8 @@ export function DictionaryDetail({
   const timeZone = getBusinessTimezone();
 
   useEffect(() => {
+    // Сброс локального UI при смене справочника или снимка; перенос в рендер меняет поведение.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- keep current reset timing
     setFields(dictionary.fields);
     setTravel(null);
     setBannerSnapshots([]);
@@ -55,9 +57,13 @@ export function DictionaryDetail({
     setCreateRequest(0);
     setSchemaSaving(false);
     setImportHintOpen(false);
+    // dictionary.fields читается в момент смены name/snapshot; включение fields сбрасывало бы вкладку чаще.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when dictionary identity changes
   }, [dictionary.name, dictionary.current_snapshot_id]);
 
   useEffect(() => {
+    // Смена справочника возвращает вкладку «Записи» и закрывает диалоги.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- keep current tab reset
     setTab("records");
     setConfirmDelete(false);
     setDeleteName("");
@@ -66,6 +72,7 @@ export function DictionaryDetail({
 
   useEffect(() => {
     if (!travel) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear banner when leaving a snapshot
       setBannerSnapshots([]);
       return;
     }

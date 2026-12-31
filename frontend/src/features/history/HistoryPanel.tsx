@@ -82,6 +82,8 @@ export function HistoryPanel({
   }
 
   useEffect(() => {
+    // Смена справочника очищает список снимков до новой загрузки.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- keep current history reset
     setSnapshots([]);
     setError("");
     setCopyStatus("");
@@ -90,7 +92,10 @@ export function HistoryPanel({
 
   useEffect(() => {
     if (!active) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load snapshots when the tab is active
     load().catch((err: Error) => setError(err.message));
+    // load создаётся заново на каждом рендере; включение зависимости перезапускало бы запрос непрерывно.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when name or active changes
   }, [name, active]);
 
   useEffect(() => {

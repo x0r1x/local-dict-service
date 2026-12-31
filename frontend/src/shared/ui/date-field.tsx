@@ -53,9 +53,13 @@ export function DateField({
   const selectedOk = selected && !Number.isNaN(selected.getTime());
 
   useEffect(() => {
+    // Внешнее value синхронизирует отображаемый текст и сбрасывает локальную ошибку.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync display text from value
     setText(toDisplay(value));
     setInvalid(false);
     onInvalidChange?.(false);
+    // onInvalidChange приходит из родителя без стабильной ссылки; эффект должен следовать только value.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync only when value changes
   }, [value]);
 
   return (

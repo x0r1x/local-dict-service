@@ -71,12 +71,14 @@ export function FieldCombobox({
 
   useEffect(() => {
     if (value) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- keep committed schema in sync with value
       setCommitted(value);
     }
   }, [value]);
 
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- restore query when the list closes
       setQuery(committed);
       setTyped(false);
       setActive(committed);
@@ -85,12 +87,14 @@ export function FieldCombobox({
 
   useEffect(() => {
     if (!filtered.includes(active)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- keep highlight inside the filtered list
       setActive(filtered[0] || "");
     }
   }, [filtered, active]);
 
   useEffect(() => {
     if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear aria ids when the list closes
       setListId(undefined);
       setActiveId(undefined);
       return;

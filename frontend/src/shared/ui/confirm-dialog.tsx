@@ -17,6 +17,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   cancelLabel = "Отмена",
   confirmLabel = "Подтвердить",
+  confirmVariant = "default",
   children,
   onCancel,
   onConfirm,
@@ -28,6 +29,7 @@ export function ConfirmDialog({
   confirmDisabled?: boolean;
   cancelLabel?: string;
   confirmLabel?: string;
+  confirmVariant?: "default" | "destructive";
   children?: ReactNode;
   onCancel: () => void;
   onConfirm: () => void;
@@ -53,6 +55,7 @@ export function ConfirmDialog({
           </AlertDialogCancel>
           <AlertDialogAction
             data-testid="confirm-accept"
+            variant={confirmVariant}
             disabled={confirmDisabled}
             onClick={onConfirm}
           >

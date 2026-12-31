@@ -87,10 +87,15 @@ export function visibleTestId(page: Page, testId: string) {
 export async function chooseTheme(page: Page, theme: "ops" | "dark") {
   const id = theme === "dark" ? "theme-dark" : "theme-ops";
   const visible = visibleTestId(page, id);
-  if ((await visible.count()) === 0) {
+  const openedMenu = (await visible.count()) === 0;
+  if (openedMenu) {
     await page.getByTestId("user-menu").click();
   }
   await visibleTestId(page, id).click();
+  if (openedMenu) {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("logout")).toBeHidden();
+  }
 }
 
 export async function openUserMenu(page: Page) {

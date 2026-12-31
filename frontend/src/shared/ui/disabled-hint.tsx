@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 export function DisabledHint({
   disabled,
@@ -12,10 +12,32 @@ export function DisabledHint({
   children: ReactNode;
 }) {
   const reasonId = useId();
+  const groupRef = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
+  openRef.current = open;
+
+  useEffect(() => {
+    if (!disabled) return;
+    // Radix закрывает слой по Escape в фазе capture, поэтому подсказка
+    // перехватывает клавишу раньше: иначе меню строки закрывается и фокус уходит.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (document.activeElement !== groupRef.current) return;
+      if (!openRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown, { capture: true });
+    return () =>
+      document.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [disabled]);
+
   if (!disabled) return children;
   return (
     <span
+      ref={groupRef}
       role="group"
       tabIndex={0}
       aria-label={action}

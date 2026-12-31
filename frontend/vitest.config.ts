@@ -11,6 +11,5 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/shared/testing/setup.ts"],
     exclude: ["e2e/**", "node_modules/**", "dist/**"],
-    fileParallelism: false,
   },
 });

@@ -27,12 +27,14 @@ export function DictionaryDetail({
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [createRequest, setCreateRequest] = useState(0);
+  const [schemaSaving, setSchemaSaving] = useState(false);
 
   useEffect(() => {
     setFields(dictionary.fields);
     setTravel(null);
     setError("");
     setCreateRequest(0);
+    setSchemaSaving(false);
   }, [dictionary.name, dictionary.current_snapshot_id]);
 
   return (
@@ -131,12 +133,13 @@ export function DictionaryDetail({
                 <SchemaEditor
                   fields={fields.filter((field) => !field.system)}
                   onChange={setFields}
-                  readOnly={!can(me.permissions, "dict.schema")}
+                  readOnly={!can(me.permissions, "dict.schema") || schemaSaving}
                 />
                 {can(me.permissions, "dict.schema") && (
                   <Button
                     variant="secondary"
                     data-testid="schema-reset"
+                    disabled={schemaSaving}
                     onClick={() => {
                       setFields(dictionary.fields);
                       setError("");
@@ -148,7 +151,10 @@ export function DictionaryDetail({
                 {can(me.permissions, "dict.schema") && (
                   <Button
                     data-testid="save-schema"
+                    disabled={schemaSaving}
                     onClick={async () => {
+                      setSchemaSaving(true);
+                      setError("");
                       try {
                         await api.updateSchema(dictionary.name, {
                           fields,
@@ -157,6 +163,8 @@ export function DictionaryDetail({
                         await onChanged();
                       } catch (err) {
                         setError((err as Error).message);
+                      } finally {
+                        setSchemaSaving(false);
                       }
                     }}
                   >

@@ -190,7 +190,7 @@ def validate_schema_evolution(current: list[FieldSchema], updated: list[FieldSch
             matched_ids.add(previous.field_id)
         if previous.type != field.type and (previous.type, field.type) not in TYPE_PROMOTIONS:
             raise ValidationError(
-                f"Нельзя изменить тип поля {previous.name} с {previous.type} на {field.type}"
+                f"Нельзя изменить тип поля {previous.name} с {previous.type.value} на {field.type.value}"
             )
         if field.required and not previous.required:
             raise ValidationError(f"Нельзя сделать поле {field.name} обязательным")

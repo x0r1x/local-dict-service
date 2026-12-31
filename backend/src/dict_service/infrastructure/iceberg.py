@@ -332,10 +332,18 @@ class IcebergDictionaryStore:
             return set()
         return {str(item) for item in parsed}
 
-    def _record_count(self, table) -> int | None:
+    def _record_count(self, table, *, historized: bool = False) -> int | None:
         current = table.current_snapshot()
         if current is None:
             return 0
+        if historized:
+            try:
+                rows = table.scan().to_arrow().to_pylist()
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
+            return sum(1 for row in rows if row.get("is_current") and not row.get("deleted_flg"))
         summary = _summary_map(current)
         raw = summary.get("total-records") or summary.get("total_records")
         if raw is None:
@@ -378,7 +386,7 @@ class IcebergDictionaryStore:
             fields=fields,
             location=table.location(),
             current_snapshot_id=current.snapshot_id if current else None,
-            record_count=self._record_count(table),
+            record_count=self._record_count(table, historized=historized),
             historized=historized,
             valid_from_column=valid_from,
             valid_to_column=valid_to,

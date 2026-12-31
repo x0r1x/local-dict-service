@@ -203,3 +203,65 @@ def test_import_csv_preview_and_commit() -> None:
         USER, "countries", search=None, filters={}, sort_by=None, sort_dir="asc", page=1, page_size=10
     )
     assert page.total == 1
+
+
+def test_scd2_record_count_is_current_undeleted_records() -> None:
+    service = make_service()
+    service.create_dictionary(
+        ADMIN,
+        name="products",
+        title="Товары",
+        description="",
+        fields=[
+            FieldSchema("sku", FieldType.STRING, primary_key=True),
+            FieldSchema("title", FieldType.STRING, required=True),
+        ],
+        comment="create",
+        schema="dicts",
+        historized=True,
+    )
+    service.insert_record(
+        ADMIN, "products", {"sku": "A-1", "title": "v1"}, "insert", effective_at="2024-06-09T09:00:00"
+    )
+    service.update_record(
+        ADMIN,
+        "products",
+        {"sku": "A-1"},
+        {"sku": "A-1", "title": "v2"},
+        "update",
+        effective_at="2024-06-12T09:00:00",
+    )
+    listed = next(item for item in service.list_dictionaries(ADMIN) if item.name == "products")
+    fetched = service.get_dictionary(ADMIN, "products")
+    assert listed.record_count == 1
+    assert fetched.record_count == 1
+    history = service.record_history(ADMIN, "products", {"sku": "A-1"})
+    assert len(history) == 2
+    daily = service.record_history(ADMIN, "products", {"sku": "A-1"}, granularity="day")
+    assert daily
+    assert all(set(item) == {"day", "record"} for item in daily)
+    versions = service.record_history(ADMIN, "products", {"sku": "A-1"}, granularity="version")
+    assert all("record" not in item and "title" in item for item in versions)
+
+
+def test_scd1_record_count_keeps_row_total() -> None:
+    service = make_service()
+    service.create_dictionary(
+        ADMIN,
+        name="countries",
+        title="Страны",
+        description="",
+        fields=[
+            FieldSchema("code", FieldType.STRING, primary_key=True),
+            FieldSchema("name", FieldType.STRING, required=True),
+        ],
+        comment="create",
+        schema="dicts",
+        historized=False,
+    )
+    service.insert_record(ADMIN, "countries", {"code": "RU", "name": "Россия"}, "insert")
+    service.insert_record(ADMIN, "countries", {"code": "KZ", "name": "Казахстан"}, "insert")
+    listed = next(item for item in service.list_dictionaries(ADMIN) if item.name == "countries")
+    fetched = service.get_dictionary(ADMIN, "countries")
+    assert listed.record_count == 2
+    assert fetched.record_count == 2

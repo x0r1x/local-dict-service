@@ -864,7 +864,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "При granularity=version или без параметра — массив плоских строк записи; при granularity=day — массив конвертов {\"day\",\"record\"}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -873,7 +873,38 @@
                     "type": "object",
                     "additionalProperties": true
                   },
-                  "title": "Response Record History Api V1 Dictionaries  Name  Records History Get"
+                  "title": "Response Record History Api V1 Dictionaries  Name  Records History Get",
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "properties": {
+                          "day": {
+                            "title": "Day",
+                            "type": "string"
+                          },
+                          "record": {
+                            "additionalProperties": true,
+                            "title": "Record",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "day",
+                          "record"
+                        ],
+                        "title": "HistoryDayEnvelope",
+                        "type": "object"
+                      }
+                    }
+                  ]
                 }
               }
             }

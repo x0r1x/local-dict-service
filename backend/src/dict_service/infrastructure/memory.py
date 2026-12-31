@@ -62,7 +62,14 @@ class InMemoryDictionaryStore:
         result = []
         for table in self.tables.values():
             clone = deepcopy(table)
-            clone.record_count = len(self.rows.get(table.name, []))
+            if clone.historized:
+                clone.record_count = sum(
+                    1
+                    for row in self.rows.get(table.name, [])
+                    if row.get("is_current") and not row.get("deleted_flg")
+                )
+            else:
+                clone.record_count = len(self.rows.get(table.name, []))
             result.append(self._identify(clone))
         return result
 

@@ -54,12 +54,30 @@ export function formatBusinessMoment(value: unknown, timeZone: string): string {
   return `${day}.${month}.${year} ${time.slice(0, 5)}`;
 }
 
+export function isOpenIntervalEnd(value: unknown): boolean {
+  const text = String(value ?? "");
+  return text.startsWith("9999-12-31");
+}
+
 export function formatBusinessDate(value: unknown): string {
   if (value == null || value === "") return "";
   const text = String(value);
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
   if (!match) return text;
   return `${match[3]}.${match[2]}.${match[1]}`;
+}
+
+export function nextIsoDay(day: string): string {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, date + 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
+export function formatDayRange(start: string, end: string): string {
+  const from = formatBusinessDate(start);
+  const to = formatBusinessDate(end);
+  return from === to ? from : `${from}–${to}`;
 }
 
 export function isBusinessDate(text: string) {

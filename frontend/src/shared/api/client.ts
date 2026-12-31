@@ -160,14 +160,25 @@ export const api = {
         effective_at: effectiveAt || null,
       }),
     }),
-  recordHistory: (
+  recordHistory: ((
     name: string,
     key: Record<string, string>,
     granularity = "version",
   ) =>
-    request<Record<string, unknown>[]>(
+    request(
       `/api/v1/dictionaries/${name}/records/history?${new URLSearchParams({ ...key, granularity }).toString()}`,
-    ),
+    )) as {
+    (
+      name: string,
+      key: Record<string, string>,
+      granularity: "day",
+    ): Promise<{ day: string; record: Record<string, unknown> }[]>;
+    (
+      name: string,
+      key: Record<string, string>,
+      granularity?: "version",
+    ): Promise<Record<string, unknown>[]>;
+  },
   previewImport: async (name: string, file: File) => {
     const token = await getToken();
     const body = new FormData();

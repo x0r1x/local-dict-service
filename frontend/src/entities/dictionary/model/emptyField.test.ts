@@ -10,6 +10,7 @@ describe("emptyField", () => {
       primary_key: false,
       unique: false,
       description: "",
+      system: false,
     });
   });
 });

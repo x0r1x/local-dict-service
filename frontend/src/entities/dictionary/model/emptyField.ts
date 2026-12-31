@@ -7,4 +7,5 @@ export const emptyField = (): FieldSchema => ({
   primary_key: false,
   unique: false,
   description: "",
+  system: false,
 });

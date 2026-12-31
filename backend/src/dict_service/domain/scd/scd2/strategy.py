@@ -329,7 +329,8 @@ class Scd2Strategy:
         collapsed: list[dict[str, Any]] = []
         day = first
         while day <= last:
-            collapsed.extend(self.read_as_of_date(dictionary, ordered, day))
+            for row in self.read_as_of_date(dictionary, ordered, day):
+                collapsed.append({"day": day.isoformat(), "record": dict(row)})
             day += timedelta(days=1)
         return collapsed
 

@@ -6,6 +6,9 @@ import {
   businessMomentToUtc,
   formatBusinessDate,
   formatBusinessMoment,
+  formatDayRange,
+  isOpenIntervalEnd,
+  nextIsoDay,
 } from "../../shared/lib/datetime";
 import { can } from "../../shared/lib/permissions";
 import { getBusinessTimezone } from "../../shared/auth/session";
@@ -42,6 +45,34 @@ import {
   TableRow,
 } from "../../shared/ui/table";
 
+type DayEnvelope = { day: string; record: Record<string, unknown> };
+
+function collapseDayHistory(
+  items: DayEnvelope[],
+  validFrom: string,
+  validTo: string,
+) {
+  const groups: {
+    start: string;
+    end: string;
+    record: Record<string, unknown>;
+  }[] = [];
+  for (const item of items) {
+    const last = groups[groups.length - 1];
+    if (
+      last &&
+      last.record[validFrom] === item.record[validFrom] &&
+      last.record[validTo] === item.record[validTo] &&
+      nextIsoDay(last.end) === item.day
+    ) {
+      last.end = item.day;
+      continue;
+    }
+    groups.push({ start: item.day, end: item.day, record: item.record });
+  }
+  return groups;
+}
+
 export function RecordsPanel({
   dictionary,
   me,
@@ -73,6 +104,11 @@ export function RecordsPanel({
   const [asOfDate, setAsOfDate] = useState("");
   const [asOfDttm, setAsOfDttm] = useState("");
   const [history, setHistory] = useState<Record<string, unknown>[] | null>(
+    null,
+  );
+  const [dayHistory, setDayHistory] = useState<DayEnvelope[] | null>(null);
+  const [historyMode, setHistoryMode] = useState<"version" | "day">("version");
+  const [historyKey, setHistoryKey] = useState<Record<string, string> | null>(
     null,
   );
   const [historyError, setHistoryError] = useState("");
@@ -119,6 +155,7 @@ export function RecordsPanel({
   });
   const savingRef = useRef(false);
   const loadSeq = useRef(0);
+  const historySeq = useRef(0);
   const loadRef = useRef<() => Promise<void>>(async () => undefined);
   const pageSize = 10;
   const canWrite = can(me.permissions, "dict.write_records");
@@ -264,10 +301,67 @@ export function RecordsPanel({
       field.name === dictionary.valid_from_column ||
       field.name === dictionary.valid_to_column
     ) {
+      if (
+        field.name === dictionary.valid_to_column &&
+        isOpenIntervalEnd(value)
+      ) {
+        return "бессрочно";
+      }
       return formatBusinessMoment(value, timeZone);
     }
     return String(value ?? "");
   }
+  function cellTitle(field: { name: string; type: string }, value: unknown) {
+    if (field.name === dictionary.valid_to_column && isOpenIntervalEnd(value)) {
+      return formatBusinessMoment(value, timeZone);
+    }
+    return displayValue(field, value);
+  }
+  function closeHistory() {
+    historySeq.current += 1;
+    setHistory(null);
+    setDayHistory(null);
+    setHistoryKey(null);
+    setHistoryMode("version");
+    setHistoryError("");
+  }
+  function loadHistory(
+    key: Record<string, string>,
+    granularity: "version" | "day",
+    openPanel = false,
+  ) {
+    const seq = ++historySeq.current;
+    const request =
+      granularity === "day"
+        ? api.recordHistory(dictionary.name, key, "day")
+        : api.recordHistory(dictionary.name, key);
+    request
+      .then((rows) => {
+        if (seq !== historySeq.current) return;
+        setHistoryError("");
+        if (granularity === "day") {
+          setHistoryMode("day");
+          setDayHistory(rows as DayEnvelope[]);
+          return;
+        }
+        setHistoryMode("version");
+        setDayHistory(null);
+        setHistory(rows as Record<string, unknown>[]);
+      })
+      .catch((err: Error) => {
+        if (seq !== historySeq.current) return;
+        if (openPanel) setError(err.message);
+        else setHistoryError(err.message);
+      });
+  }
+  const historyFields =
+    historyMode === "day"
+      ? dictionary.fields.filter(
+          (field) =>
+            field.name !== dictionary.valid_from_column &&
+            field.name !== dictionary.valid_to_column,
+        )
+      : dictionary.fields;
   const tableFields = dictionary.historized
     ? dictionary.fields.filter(
         (field) =>
@@ -600,16 +694,15 @@ export function RecordsPanel({
           </label>
         )}
       <Sheet
+        modal={false}
         open={history !== null}
         onOpenChange={(open) => {
-          if (!open) {
-            setHistory(null);
-            setHistoryError("");
-          }
+          if (!open) closeHistory();
         }}
       >
         <SheetContent
-          className="w-full overflow-y-auto sm:max-w-3xl"
+          overlayClassName="inset-x-0 top-14 bottom-0"
+          className="overflow-y-auto data-[side=right]:inset-y-auto data-[side=right]:top-14 data-[side=right]:bottom-0 data-[side=right]:h-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl"
           data-testid="record-history"
         >
           <SheetHeader>
@@ -620,34 +713,26 @@ export function RecordsPanel({
               variant="secondary"
               data-testid="history-by-day"
               onClick={() => {
-                const current = history?.[0];
-                if (!current) return;
-                const key = Object.fromEntries(
-                  businessFields
-                    .filter((field) => field.primary_key)
-                    .map((field) => [
-                      field.name,
-                      String(current[field.name] ?? ""),
-                    ]),
-                );
-                api
-                  .recordHistory(dictionary.name, key, "day")
-                  .then((rows) => {
-                    setHistory(rows);
-                    setHistoryError("");
-                  })
-                  .catch((err: Error) => setHistoryError(err.message));
+                if (!historyKey) return;
+                loadHistory(historyKey, "day");
               }}
             >
               По дням
             </Button>
             <Button
               variant="secondary"
-              data-testid="history-close"
+              data-testid="history-show-versions"
               onClick={() => {
-                setHistory(null);
-                setHistoryError("");
+                if (!historyKey) return;
+                loadHistory(historyKey, "version");
               }}
+            >
+              Версии
+            </Button>
+            <Button
+              variant="secondary"
+              data-testid="history-close"
+              onClick={closeHistory}
             >
               Закрыть
             </Button>
@@ -655,24 +740,55 @@ export function RecordsPanel({
           {historyError && (
             <div className="px-4 text-destructive">{historyError}</div>
           )}
-          <Table>
+          <Table
+            scrollRegion={{
+              tabIndex: 0,
+              role: "region",
+              "aria-label": "Версии записи",
+              "data-testid": "record-history-scroll",
+            }}
+          >
             <TableHeader>
               <TableRow>
-                {dictionary.fields.map((field) => (
+                {historyMode === "day" && <TableHead>День</TableHead>}
+                {historyFields.map((field) => (
                   <TableHead key={field.name}>{field.name}</TableHead>
                 ))}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(history ?? []).map((row, index) => (
-                <TableRow key={index}>
-                  {dictionary.fields.map((field) => (
-                    <TableCell key={field.name}>
-                      {displayValue(field, row[field.name])}
-                    </TableCell>
+              {historyMode === "day"
+                ? collapseDayHistory(
+                    dayHistory ?? [],
+                    dictionary.valid_from_column || "valid_from_dttm",
+                    dictionary.valid_to_column || "valid_to_dttm",
+                  ).map((group, index) => (
+                    <TableRow key={index}>
+                      <TableCell>
+                        {formatDayRange(group.start, group.end)}
+                      </TableCell>
+                      {historyFields.map((field) => (
+                        <TableCell
+                          key={field.name}
+                          title={cellTitle(field, group.record[field.name])}
+                        >
+                          {displayValue(field, group.record[field.name])}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))
+                : (history ?? []).map((row, index) => (
+                    <TableRow key={index}>
+                      {historyFields.map((field) => (
+                        <TableCell
+                          key={field.name}
+                          title={cellTitle(field, row[field.name])}
+                        >
+                          {displayValue(field, row[field.name])}
+                        </TableCell>
+                      ))}
+                    </TableRow>
                   ))}
-                </TableRow>
-              ))}
             </TableBody>
           </Table>
         </SheetContent>
@@ -839,7 +955,10 @@ export function RecordsPanel({
                 const text = displayValue(field, row[field.name]);
                 return (
                   <TableCell key={field.name} className={cellPad}>
-                    <span className="block max-w-48 truncate" title={text}>
+                    <span
+                      className="block max-w-48 truncate"
+                      title={cellTitle(field, row[field.name])}
+                    >
                       {text}
                     </span>
                   </TableCell>
@@ -893,13 +1012,10 @@ export function RecordsPanel({
                                   String(row[field.name] ?? ""),
                                 ]),
                             );
-                            api
-                              .recordHistory(dictionary.name, key)
-                              .then((rows) => {
-                                setHistoryError("");
-                                setHistory(rows);
-                              })
-                              .catch((err: Error) => setError(err.message));
+                            setHistoryKey(key);
+                            setHistoryMode("version");
+                            setDayHistory(null);
+                            loadHistory(key, "version", true);
                           }}
                         >
                           Версии

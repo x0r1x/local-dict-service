@@ -11,6 +11,7 @@ from dict_service.api.schemas import (
     DictionaryOut,
     DiffOut,
     FieldOut,
+    HistoryDayEnvelope,
     ImportPreviewOut,
     ImportValidationOut,
     MeOut,
@@ -271,7 +272,33 @@ def list_records(
     )
 
 
-@router.get("/dictionaries/{name}/records/history")
+@router.get(
+    "/dictionaries/{name}/records/history",
+    responses={
+        200: {
+            "description": (
+                "При granularity=version или без параметра — массив плоских строк записи; "
+                'при granularity=day — массив конвертов {"day","record"}.'
+            ),
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "oneOf": [
+                            {
+                                "type": "array",
+                                "items": {"type": "object", "additionalProperties": True},
+                            },
+                            {
+                                "type": "array",
+                                "items": HistoryDayEnvelope.model_json_schema(),
+                            },
+                        ]
+                    }
+                }
+            },
+        }
+    },
+)
 def record_history(
     name: str,
     request: Request,

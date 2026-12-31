@@ -77,6 +77,11 @@ class RecordWrite(BaseModel):
     effective_at: datetime | None = None
 
 
+class HistoryDayEnvelope(BaseModel):
+    day: str
+    record: dict[str, Any]
+
+
 class BulkUpsertIn(BaseModel):
     items: list[dict[str, Any]]
     comment: str = "bulk upsert"

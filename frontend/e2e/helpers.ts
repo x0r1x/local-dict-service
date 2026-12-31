@@ -40,6 +40,14 @@ export async function confirmAction(page: Page, accept: boolean) {
   await page.getByTestId(accept ? "confirm-accept" : "confirm-cancel").click();
 }
 
+export async function confirmDeleteDictionary(page: Page, name: string) {
+  await expect(page.getByTestId("delete-dict-impact")).toBeVisible();
+  await expect(page.getByTestId("delete-dict-impact-loading")).toHaveCount(0);
+  await page.getByTestId("delete-dict-name").fill(name);
+  await expect(page.getByTestId("confirm-accept")).toBeEnabled();
+  await page.getByTestId("confirm-accept").click();
+}
+
 export async function clickRowAction(page: Page, testId: string, index = 0) {
   await page.getByTestId("record-actions").nth(index).click();
   await page.getByTestId(testId).click();

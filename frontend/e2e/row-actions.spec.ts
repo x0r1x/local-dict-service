@@ -70,7 +70,7 @@ test("меню строки открывает правку и удаляет з
   await page.getByTestId("delete-dictionary").click();
   await expect(page.getByTestId("delete-key")).toHaveCount(0);
   await expect(page.getByRole("alertdialog")).toContainText(
-    `Удалить таблицу ${name}?`,
+    `Удалить таблицу «${name}»?`,
   );
   await page.getByTestId("confirm-cancel").click();
 

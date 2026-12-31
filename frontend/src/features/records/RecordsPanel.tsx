@@ -135,6 +135,7 @@ export function RecordsPanel({
   const initialDraft = useRef("");
   const invalidDates = useRef<Record<string, boolean>>({});
   const openerRef = useRef<HTMLElement | null>(null);
+  const openerRecordKey = useRef<string | null>(null);
   const discardFocusRef = useRef<HTMLElement | null>(null);
   const saveSeq = useRef(0);
   const panelSession = useRef(0);
@@ -216,6 +217,16 @@ export function RecordsPanel({
       opener.focus();
       return;
     }
+    const recordKey = openerRecordKey.current;
+    if (recordKey) {
+      const row = [
+        ...document.querySelectorAll<HTMLElement>('[data-testid="record-row"]'),
+      ].find((item) => item.dataset.recordKey === recordKey);
+      if (row) {
+        row.focus();
+        return;
+      }
+    }
     document.querySelector<HTMLElement>('[data-testid="add-record"]')?.focus();
   }
 
@@ -264,10 +275,11 @@ export function RecordsPanel({
     setPanelOpen(true);
   }
 
-  function openEditPanel(row: Record<string, unknown>, opener?: HTMLElement) {
-    if (!writable) return;
+  function openRecord(row: Record<string, unknown>, opener?: HTMLElement) {
     if (opener) openerRef.current = opener;
     else rememberOpener("record-actions");
+    openerRecordKey.current =
+      opener?.dataset.testid === "record-row" ? rowKey(row) : null;
     panelSession.current += 1;
     const next = Object.fromEntries(
       businessFields.map((field) => [
@@ -881,6 +893,9 @@ export function RecordsPanel({
           </Button>
         </div>
       )}
+      <span id="record-row-hint" className="sr-only">
+        Enter — открыть запись
+      </span>
       <Table
         data-testid="records-table"
         data-density={density}
@@ -942,7 +957,32 @@ export function RecordsPanel({
         </TableHeader>
         <TableBody>
           {rows.map((row, index) => (
-            <TableRow key={index}>
+            <TableRow
+              key={rowKey(row)}
+              data-testid="record-row"
+              data-record-key={rowKey(row)}
+              tabIndex={0}
+              aria-describedby="record-row-hint"
+              className="cursor-pointer hover:bg-muted/50 focus:outline-2 focus:outline-offset-[-2px] focus:outline-ring focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+              onClick={(event) => {
+                if (!event.currentTarget.contains(event.target as Node)) return;
+                if (
+                  (event.target as HTMLElement).closest(
+                    "button, a, input, [role='menuitem']",
+                  )
+                )
+                  return;
+                if (window.getSelection()?.toString()) return;
+                openRecord(row, event.currentTarget);
+              }}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openRecord(row, event.currentTarget);
+                }
+              }}
+            >
               <TableCell className={cellPad}>
                 <Checkbox
                   data-testid={`select-record-${rowKey(row)}`}
@@ -1003,7 +1043,7 @@ export function RecordsPanel({
                                 '[data-testid="record-actions"]',
                               )[index];
                             setOpenActions(null);
-                            openEditPanel(row, actions);
+                            openRecord(row, actions);
                           }}
                         >
                           Изменить
@@ -1094,6 +1134,7 @@ export function RecordsPanel({
         effectiveAt={effectiveAt}
         timeZone={timeZone}
         writable={writable}
+        snapshotOpen={Boolean(snapshotId)}
         saving={saving}
         fieldErrors={fieldErrors}
         summaryErrors={summaryErrors}

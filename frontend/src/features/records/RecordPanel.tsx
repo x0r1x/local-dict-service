@@ -23,6 +23,7 @@ export function RecordPanel({
   effectiveAt,
   timeZone,
   writable,
+  snapshotOpen,
   saving,
   fieldErrors,
   summaryErrors,
@@ -41,6 +42,7 @@ export function RecordPanel({
   effectiveAt: string;
   timeZone: string;
   writable: boolean;
+  snapshotOpen: boolean;
   saving: boolean;
   fieldErrors: Record<string, string>;
   summaryErrors: string[];
@@ -98,7 +100,11 @@ export function RecordPanel({
               {mode === "create" ? "Новая запись" : "Запись"}
             </SheetTitle>
             <SheetDescription>
-              Звёздочка отмечает обязательное поле.
+              {writable
+                ? "Звёздочка отмечает обязательное поле."
+                : snapshotOpen
+                  ? "Открыт старый снимок, запись доступна только для просмотра."
+                  : "Просмотр записи. Изменение недоступно."}
             </SheetDescription>
           </div>
           <Button

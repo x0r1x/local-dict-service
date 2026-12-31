@@ -57,6 +57,21 @@ test("viewer видит отключённые действия записи", a
   await expect(page.getByTestId("viewer-readonly")).toHaveText(
     "Просмотр, поиск и выгрузка доступны. Изменение записей недоступно.",
   );
+  await page.keyboard.press("Escape");
+  const row = page.getByTestId("record-row").first();
+  await expect(row).not.toHaveAttribute("aria-label");
+  await expect(row).not.toHaveAttribute("aria-haspopup");
+  await expect(row).toHaveAttribute("aria-describedby", "record-row-hint");
+  await row.getByRole("cell").nth(1).click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await expect(page.getByTestId("record-panel")).toContainText(
+    "Просмотр записи. Изменение недоступно.",
+  );
+  await expect(page.getByTestId("field-sku")).toBeDisabled();
+  await expect(page.getByTestId("field-title")).toBeDisabled();
+  await expect(page.getByTestId("field-price")).toBeDisabled();
+  await expect(page.getByTestId("record-save")).toHaveCount(0);
+  await page.getByTestId("record-cancel").click();
   await expect(page.getByTestId("record-panel")).toHaveCount(0);
 });
 

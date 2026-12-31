@@ -126,14 +126,29 @@ test("устаревший If-Match и отсутствие заголовка �
   await closeRecordPanel(page);
 });
 
-test("наблюдатель не открывает панель правки", async ({ page }) => {
+test("наблюдатель открывает просмотр записи без сохранения", async ({
+  page,
+}) => {
   await login(page, "viewer", "viewer");
   await openDictionary(page, "countries");
   await expect(page.getByTestId("add-record")).toBeDisabled();
   await expect(page.getByTestId("viewer-readonly")).toBeVisible();
   await page.getByTestId("record-actions").first().click();
   await expect(page.getByTestId("record-edit")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  const row = page.getByTestId("record-row").first();
+  await expect(row).not.toHaveAttribute("aria-label");
+  await expect(row).toHaveAttribute("aria-describedby", "record-row-hint");
+  await row.getByRole("cell").nth(1).click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await expect(page.getByTestId("record-panel")).toContainText(
+    "Просмотр записи. Изменение недоступно.",
+  );
+  await expect(page.getByTestId("field-name")).toBeDisabled();
+  await expect(page.getByTestId("record-save")).toHaveCount(0);
+  await page.getByTestId("record-panel-close").click();
   await expect(page.getByTestId("record-panel")).toHaveCount(0);
+  await expect(row).toBeFocused();
 });
 
 test("панель записи проходит axe в обеих темах и на узком экране", async ({

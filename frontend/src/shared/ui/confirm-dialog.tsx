@@ -18,6 +18,7 @@ export function ConfirmDialog({
   cancelLabel = "Отмена",
   confirmLabel = "Подтвердить",
   confirmVariant = "default",
+  stackedActions = false,
   children,
   onCancel,
   onConfirm,
@@ -30,6 +31,7 @@ export function ConfirmDialog({
   cancelLabel?: string;
   confirmLabel?: string;
   confirmVariant?: "default" | "destructive";
+  stackedActions?: boolean;
   children?: ReactNode;
   onCancel: () => void;
   onConfirm: () => void;
@@ -49,18 +51,50 @@ export function ConfirmDialog({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         {children}
-        <AlertDialogFooter>
-          <AlertDialogCancel data-testid="confirm-cancel" onClick={onCancel}>
-            {cancelLabel}
-          </AlertDialogCancel>
-          <AlertDialogAction
-            data-testid="confirm-accept"
-            variant={confirmVariant}
-            disabled={confirmDisabled}
-            onClick={onConfirm}
-          >
-            {confirmLabel}
-          </AlertDialogAction>
+        <AlertDialogFooter
+          className={
+            stackedActions
+              ? "flex-col sm:flex-col sm:justify-stretch"
+              : undefined
+          }
+        >
+          {stackedActions ? (
+            <>
+              <AlertDialogAction
+                data-testid="confirm-accept"
+                variant={confirmVariant}
+                disabled={confirmDisabled}
+                className="w-full"
+                onClick={onConfirm}
+              >
+                {confirmLabel}
+              </AlertDialogAction>
+              <AlertDialogCancel
+                data-testid="confirm-cancel"
+                className="w-full"
+                onClick={onCancel}
+              >
+                {cancelLabel}
+              </AlertDialogCancel>
+            </>
+          ) : (
+            <>
+              <AlertDialogCancel
+                data-testid="confirm-cancel"
+                onClick={onCancel}
+              >
+                {cancelLabel}
+              </AlertDialogCancel>
+              <AlertDialogAction
+                data-testid="confirm-accept"
+                variant={confirmVariant}
+                disabled={confirmDisabled}
+                onClick={onConfirm}
+              >
+                {confirmLabel}
+              </AlertDialogAction>
+            </>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

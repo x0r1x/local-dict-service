@@ -19,6 +19,7 @@ test("снимки, сравнение и откат с подтверждени
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("page-status")).toContainText("1 записей");
   await page.getByTestId("tab-history").click();
+  await expect(page.getByTestId("history-table")).toBeVisible();
   await expect(page.getByTestId("snapshot-open").nth(1)).toBeVisible();
   await page.getByTestId("diff-left").click();
   const values = await page
@@ -36,6 +37,10 @@ test("снимки, сравнение и откат с подтверждени
   await expect(page.getByTestId("diff-result")).toContainText("Добавлено:");
 
   await page.getByTestId("snapshot-rollback").first().click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    /Откатить к состоянию на \d{2}\.\d{2}\.\d{4} \d{2}:\d{2} \(Europe\/Moscow\)\?/,
+  );
+  await expect(page.getByTestId("confirm-accept")).toHaveText("Откатить");
   await confirmAction(page, false);
   await expect(page.getByTestId("snapshot-rollback").first()).toBeVisible();
   await page.getByTestId("snapshot-rollback").first().click();

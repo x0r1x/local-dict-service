@@ -1,5 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -96,6 +106,48 @@ describe("шаг 1: инструменты и бюджет бандла", () => 
   it("включает Vitest в tsconfig", () => {
     const tsconfig = readFrontend("tsconfig.json");
     expect(tsconfig).toMatch(/vitest/);
+  });
+
+  it("не включает probe слоёв в программу tsc сборки", () => {
+    const sandbox = mkdtempSync(path.join(tmpdir(), "dict-tsc-probe-"));
+    try {
+      cpSync(path.join(frontendRoot, "src"), path.join(sandbox, "src"), {
+        recursive: true,
+      });
+      cpSync(
+        path.join(frontendRoot, "tsconfig.json"),
+        path.join(sandbox, "tsconfig.json"),
+      );
+      cpSync(
+        path.join(frontendRoot, "vitest.config.ts"),
+        path.join(sandbox, "vitest.config.ts"),
+      );
+      symlinkSync(
+        path.join(frontendRoot, "node_modules"),
+        path.join(sandbox, "node_modules"),
+      );
+      writeFileSync(
+        path.join(sandbox, "src/features/schema/step2-pages-probe.tsx"),
+        [
+          'import { WorkspacePage } from "@/pages/WorkspacePage";',
+          "",
+          "export function Step2PagesProbe() {",
+          "  return WorkspacePage.name;",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const listed = spawnSync(
+        path.join(frontendRoot, "node_modules/.bin/tsc"),
+        ["--pretty", "false", "--listFilesOnly"],
+        { cwd: sandbox, encoding: "utf8" },
+      );
+      expect(listed.status, listed.stderr || listed.stdout).toBe(0);
+      expect(listed.stdout).toContain("src/pages/WorkspacePage.tsx");
+      expect(listed.stdout).not.toContain("step2-pages-probe.tsx");
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
   });
 
   it("запускает test:unit и бюджет в job frontend после lint и build", () => {

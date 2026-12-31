@@ -330,7 +330,7 @@ test("вкладка импорта в снимке не переключает�
   await expect(tab.locator("xpath=ancestor::*[@role='group']")).toHaveCount(0);
   await tab.focus();
   await expect(page.getByRole("tooltip")).toContainText(REASON);
-  await tab.click();
+  await tab.click({ force: true });
   await expect(page.getByTestId("tab-records")).toHaveAttribute(
     "aria-selected",
     "true",

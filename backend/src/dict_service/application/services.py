@@ -12,7 +12,7 @@ from dict_service.application.ports import (
 )
 from dict_service.application.querying import apply_query
 from dict_service.application.scd_factory import strategy_for
-from dict_service.domain.errors import ForbiddenError, NotFoundError, ValidationError
+from dict_service.domain.errors import ForbiddenError, NotFoundError, ValidationError, field_error
 from dict_service.domain.models import (
     Dictionary,
     FieldSchema,
@@ -98,7 +98,7 @@ class DictionaryService:
     ) -> Dictionary:
         self._ensure(principal, Permission.DICT_CREATE)
         if not schema:
-            raise ValidationError("Поле schema обязательно")
+            raise ValidationError("Поле schema обязательно", code="required", field="schema")
         schema = self._repository.require_schema(schema)
         business = validate_schema(fields)
         from_column, to_column = resolve_validity_columns(validity_preset, valid_from_column, valid_to_column)
@@ -179,17 +179,21 @@ class DictionaryService:
         permission = Permission.DICT_HISTORY if snapshot_id or as_of else Permission.DICT_READ
         self._ensure(principal, permission)
         if sort_dir not in {"asc", "desc"}:
-            raise ValidationError("sort_dir должен быть asc или desc")
+            raise ValidationError("sort_dir должен быть asc или desc", code="invalid_sort_dir")
         dictionary = self._repository.get_dictionary(name)
         known = {field.name for field in dictionary.fields}
         unknown = [field for field in filters if field not in known]
         if unknown:
-            raise ValidationError("Неизвестное поле фильтра", details={"fields": unknown})
+            raise ValidationError(
+                "Неизвестное поле фильтра",
+                details={"fields": unknown},
+                errors=[field_error("unknown_filter_field", "Неизвестное поле фильтра", name) for name in unknown],
+            )
         if sort_by and sort_by not in known:
-            raise ValidationError(f"Неизвестное поле сортировки {sort_by}")
+            raise ValidationError(f"Неизвестное поле сортировки {sort_by}", code="unknown_sort_field", field=sort_by)
         if snapshot_id is None and as_of is None:
             if as_of_date is not None and as_of_dttm is not None:
-                raise ValidationError("Укажите либо as_of_date, либо as_of_dttm")
+                raise ValidationError("Укажите либо as_of_date, либо as_of_dttm", code="conflicting_as_of")
             strategy = strategy_for(dictionary, self._business_timezone)
             stored = self._repository.get_all_records(name)
             if as_of_date is not None:
@@ -393,7 +397,11 @@ class DictionaryService:
                 record = validate_record(self._business_view(dictionary), raw)
                 key = record_key(dictionary, record)
                 if dictionary.historized and key in seen_file_keys:
-                    raise ValidationError("Файл содержит повторяющийся первичный ключ", details={"row": index})
+                    raise ValidationError(
+                        "Файл содержит повторяющийся первичный ключ",
+                        details={"row": index},
+                        code="duplicate_key",
+                    )
                 seen_file_keys.add(key)
                 existing_same = next((row for row in working if record_key(dictionary, row) == key), None)
                 if existing_same is not None and dictionary.historized:
@@ -426,7 +434,14 @@ class DictionaryService:
     ) -> ImportValidation:
         validation = self.validate_import(principal, name, filename, content, mapping, mode)
         if not validation.valid:
-            raise ValidationError("Импорт содержит ошибки", details={"errors": validation.errors})
+            raise ValidationError(
+                "Импорт содержит ошибки",
+                details={"errors": validation.errors},
+                errors=[
+                    field_error("import_invalid", "Импорт содержит ошибки"),
+                    *[field_error("import_row", str(item["message"])) for item in validation.errors],
+                ],
+            )
         rows = self._mapped_rows(name, filename, content, mapping)
         dictionary = self._repository.get_dictionary(name)
         records = [validate_record(self._business_view(dictionary), row) for row in rows]
@@ -488,7 +503,7 @@ class DictionaryService:
     ) -> list[dict[str, Any]]:
         self._ensure(principal, Permission.DICT_HISTORY)
         if granularity not in {"version", "day"}:
-            raise ValidationError("granularity должен быть version или day")
+            raise ValidationError("granularity должен быть version или day", code="invalid_granularity")
         dictionary = self._repository.get_dictionary(name)
         validated = validate_key(self._business_view(dictionary), key)
         key_tuple = record_key(dictionary, validated)
@@ -516,7 +531,11 @@ class DictionaryService:
         counts = Counter(record_key(dictionary, record) for record in records)
         duplicate = next((key for key, count in counts.items() if count > 1), None)
         if duplicate is not None:
-            raise ValidationError("Пакет содержит повторяющийся первичный ключ", details={"key": list(duplicate)})
+            raise ValidationError(
+                "Пакет содержит повторяющийся первичный ключ",
+                details={"key": list(duplicate)},
+                code="duplicate_key",
+            )
 
     def _planning_rows(
         self,

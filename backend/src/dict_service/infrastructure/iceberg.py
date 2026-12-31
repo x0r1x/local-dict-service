@@ -172,10 +172,10 @@ def _key_filter(dictionary: Dictionary, key: dict[str, Any]) -> BooleanExpressio
             continue
         value = key.get(field.name)
         if value is None:
-            raise ValidationError(f"Не задан ключ {field.name}")
+            raise ValidationError(f"Не задан ключ {field.name}", code="missing_key", field=field.name)
         predicates.append(EqualTo(term=field.name, value=value))  # type: ignore[arg-type]
     if not predicates:
-        raise ValidationError("У справочника нет первичного ключа")
+        raise ValidationError("У справочника нет первичного ключа", code="no_primary_key")
     if len(predicates) == 1:
         return predicates[0]
     return And(*predicates)
@@ -583,6 +583,7 @@ class IcebergDictionaryStore:
             raise ValidationError(
                 "Отказ очищать объекты вне префикса таблицы",
                 details={"location": location, "name": name},
+                code="purge_prefix",
             )
         client = boto3.client(
             "s3",
@@ -601,7 +602,17 @@ class IcebergDictionaryStore:
             result = client.delete_objects(Bucket=bucket, Delete={"Objects": objects})
             errors = result.get("Errors") or []
             if errors:
-                raise ConflictError("Не удалось удалить объекты таблицы в MinIO", details={"errors": errors})
+                raise ConflictError(
+                    "Не удалось удалить объекты таблицы в MinIO",
+                    details={"errors": errors},
+                    errors=[
+                        {
+                            "field": None,
+                            "code": "storage_delete_failed",
+                            "msg": "Не удалось удалить объекты таблицы в MinIO",
+                        }
+                    ],
+                )
         leftover = client.list_objects_v2(Bucket=bucket, Prefix=object_prefix, MaxKeys=1)
         if leftover.get("KeyCount"):
             raise ConflictError("После удаления в MinIO остались объекты таблицы")
@@ -680,7 +691,10 @@ class IcebergDictionaryStore:
                 rows = self._rows(name)
                 keys = [tuple(row.get(field_name) for field_name in requested_pk) for row in rows]
                 if any(any(part is None for part in key) for key in keys) or len(keys) != len(set(keys)):
-                    raise ValidationError("Новый первичный ключ должен быть заполнен и уникален в текущих данных")
+                    raise ValidationError(
+                        "Новый первичный ключ должен быть заполнен и уникален в текущих данных",
+                        code="invalid_new_primary_key",
+                    )
             for field in fields:
                 previous = previous_field(field)
                 if previous is not None and field.required and not previous.required:
@@ -691,7 +705,11 @@ class IcebergDictionaryStore:
                             raise _forbidden_from(exc) from exc
                         raise
                     if scanned[previous.name].null_count:
-                        raise ValidationError(f"Поле {field.name} содержит пустые значения")
+                        raise ValidationError(
+                            f"Поле {field.name} содержит пустые значения",
+                            code="schema_required",
+                            field=field.name,
+                        )
 
             identifier_fields = list(requested_pk)
             if dictionary.historized and dictionary.valid_from_column not in identifier_fields:
@@ -749,6 +767,7 @@ class IcebergDictionaryStore:
                         "requested": [field.name for field in fields],
                         "actual": [field.name for field in committed.fields],
                     },
+                    code="schema_commit_mismatch",
                 )
             return committed
 
@@ -947,7 +966,7 @@ class IcebergDictionaryStore:
         from dict_service.domain.scd.base import ChangeSet
 
         if not isinstance(change_set, ChangeSet):
-            raise ValidationError("Некорректный план изменения")
+            raise ValidationError("Некорректный план изменения", code="invalid_change_plan")
         with self._lock(name):
             dictionary = self.get_dictionary(name)
             table = self._load(name)

@@ -48,22 +48,22 @@ class TabularFileAdapter:
             with ZipFile(BytesIO(content)) as archive:
                 infos = archive.infolist()
                 if len(infos) > 256:
-                    raise ValidationError("XLSX содержит слишком много внутренних файлов")
+                    raise ValidationError("XLSX содержит слишком много внутренних файлов", code="xlsx_too_many_files")
                 total = 0
                 for info in infos:
                     if info.file_size < 0 or info.compress_size < 0:
-                        raise ValidationError("Некорректный XLSX")
+                        raise ValidationError("Некорректный XLSX", code="invalid_xlsx")
                     total += info.file_size
                     if info.compress_size and info.file_size / max(info.compress_size, 1) > 100:
-                        raise ValidationError("XLSX отклонён: подозрительная степень сжатия")
+                        raise ValidationError("XLSX отклонён: подозрительная степень сжатия", code="xlsx_zip_bomb")
                 if total > self._max_xlsx_uncompressed_bytes:
-                    raise ValidationError("Распакованный XLSX превышает допустимый размер")
+                    raise ValidationError("Распакованный XLSX превышает допустимый размер", code="xlsx_unpacked_too_large")
         except BadZipFile as exc:
-            raise ValidationError("Файл XLSX повреждён") from exc
+            raise ValidationError("Файл XLSX повреждён", code="xlsx_corrupt") from exc
 
     def parse_rows(self, filename: str, content: bytes) -> tuple[list[str], list[dict[str, Any]]]:
         if len(content) > self._max_upload_bytes:
-            raise ValidationError("Файл превышает допустимый размер")
+            raise ValidationError("Файл превышает допустимый размер", code="file_too_large")
         lower = filename.lower()
         buffer = BytesIO(content)
         try:
@@ -74,13 +74,13 @@ class TabularFileAdapter:
                 frame = pd.read_excel(buffer, dtype=str, engine="openpyxl")
                 frame = frame.fillna("")
             else:
-                raise ValidationError("Поддерживаются только файлы CSV и XLSX")
+                raise ValidationError("Поддерживаются только файлы CSV и XLSX", code="unsupported_file_type")
         except ValidationError:
             raise
         except Exception as exc:  # noqa: BLE001
-            raise ValidationError(f"Не удалось прочитать файл: {exc}") from exc
+            raise ValidationError(f"Не удалось прочитать файл: {exc}", code="file_unreadable") from exc
         if len(frame) > self._max_import_rows:
-            raise ValidationError(f"Файл содержит больше {self._max_import_rows} строк")
+            raise ValidationError(f"Файл содержит больше {self._max_import_rows} строк", code="too_many_import_rows")
         columns = [str(column) for column in frame.columns]
         rows = [{str(key): value for key, value in row.items()} for row in frame.to_dict(orient="records")]
         return columns, rows
@@ -95,5 +95,5 @@ class TabularFileAdapter:
         elif fmt == "xlsx":
             frame.to_excel(buffer, index=False, engine="openpyxl")
         else:
-            raise ValidationError("Формат экспорта должен быть csv или xlsx")
+            raise ValidationError("Формат экспорта должен быть csv или xlsx", code="invalid_export_format")
         return buffer.getvalue()

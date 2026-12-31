@@ -2,7 +2,7 @@ import re
 from datetime import date, datetime
 from typing import Any
 
-from dict_service.domain.errors import ValidationError
+from dict_service.domain.errors import ValidationError, field_error
 from dict_service.domain.models import TYPE_PROMOTIONS, Dictionary, FieldSchema, FieldType
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -36,7 +36,8 @@ def validate_table_name(name: str) -> str:
     value = name.strip().lower()
     if not NAME_RE.match(value):
         raise ValidationError(
-            "Имя таблицы должно начинаться с буквы и содержать только латиницу, цифры и _"
+            "Имя таблицы должно начинаться с буквы и содержать только латиницу, цифры и _",
+            code="invalid_table_name",
         )
     return value
 
@@ -44,20 +45,20 @@ def validate_table_name(name: str) -> str:
 def validate_field_name(name: str) -> str:
     value = name.strip().lower()
     if not FIELD_RE.match(value):
-        raise ValidationError(f"Некорректное имя поля: {name}")
+        raise ValidationError(f"Некорректное имя поля: {name}", code="invalid_field_name", field=name)
     return value
 
 
 def validate_schema(fields: list[FieldSchema]) -> list[FieldSchema]:
     if not fields:
-        raise ValidationError("Схема должна содержать хотя бы одно поле")
+        raise ValidationError("Схема должна содержать хотя бы одно поле", code="empty_schema")
     seen: set[str] = set()
     normalized: list[FieldSchema] = []
     pk_count = 0
     for item in fields:
         name = validate_field_name(item.name)
         if name in seen:
-            raise ValidationError(f"Поле {name} указано дважды")
+            raise ValidationError(f"Поле {name} указано дважды", code="duplicate_field", field=name)
         seen.add(name)
         required = item.required or item.primary_key
         if item.primary_key:
@@ -74,7 +75,7 @@ def validate_schema(fields: list[FieldSchema]) -> list[FieldSchema]:
             )
         )
     if pk_count == 0:
-        raise ValidationError("Нужно указать хотя бы одно поле первичного ключа")
+        raise ValidationError("Нужно указать хотя бы одно поле первичного ключа", code="missing_primary_key_field")
     return normalized
 
 
@@ -96,13 +97,17 @@ def parse_date_value(raw: object) -> date:
 def parse_value(field: FieldSchema, value: Any) -> Any:
     if value is None or value == "":
         if field.required:
-            raise ValidationError(f"Поле {field.name} обязательно")
+            raise ValidationError(f"Поле {field.name} обязательно", code="required", field=field.name)
         return None
     try:
         if field.type == FieldType.STRING:
             text = str(value)
             if len(text) > STRING_MAX:
-                raise ValidationError(f"Поле {field.name}: длина больше {STRING_MAX} символов")
+                raise ValidationError(
+                    f"Поле {field.name}: длина больше {STRING_MAX} символов",
+                    code="max_length",
+                    field=field.name,
+                )
             return text
         if field.type in {FieldType.INT, FieldType.LONG}:
             if isinstance(value, bool):
@@ -126,22 +131,26 @@ def parse_value(field: FieldSchema, value: Any) -> Any:
                 return value
             return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError) as exc:
-        raise ValidationError(_type_error_message(field)) from exc
-    raise ValidationError(_type_error_message(field))
+        raise ValidationError(_type_error_message(field), code="invalid_type", field=field.name) from exc
+    raise ValidationError(_type_error_message(field), code="unsupported_type", field=field.name)
 
 
 def validate_record(dictionary: Dictionary, payload: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
     known = {item.name: item for item in dictionary.fields}
     unknown = [key for key in payload if key not in known]
     if unknown:
-        raise ValidationError("Неизвестные поля", details={"fields": unknown})
+        raise ValidationError(
+            "Неизвестные поля",
+            details={"fields": unknown},
+            errors=[field_error("unknown_field", "Неизвестные поля", name) for name in unknown],
+        )
     result: dict[str, Any] = {}
     for field in dictionary.fields:
         if field.name not in payload:
             if partial:
                 continue
             if field.required:
-                raise ValidationError(f"Поле {field.name} обязательно")
+                raise ValidationError(f"Поле {field.name} обязательно", code="required", field=field.name)
             result[field.name] = None
             continue
         result[field.name] = parse_value(field, payload[field.name])
@@ -184,19 +193,23 @@ def assert_unique(
         for field in unique_fields:
             value = candidate.get(field.name)
             if value is not None and existing.get(field.name) == value:
-                raise ValidationError(f"Значение поля {field.name} должно быть уникальным")
+                raise ValidationError(
+                    f"Значение поля {field.name} должно быть уникальным",
+                    code="unique",
+                    field=field.name,
+                )
         if existing_key == candidate_key:
-            raise ValidationError("Запись с таким первичным ключом уже существует")
+            raise ValidationError("Запись с таким первичным ключом уже существует", code="duplicate_key")
 
 
 def validate_key(dictionary: Dictionary, payload: dict[str, Any]) -> dict[str, Any]:
     key_fields = [field for field in dictionary.fields if field.primary_key]
     if not key_fields:
-        raise ValidationError("У справочника нет первичного ключа")
+        raise ValidationError("У справочника нет первичного ключа", code="no_primary_key")
     result: dict[str, Any] = {}
     for field in key_fields:
         if field.name not in payload or payload[field.name] in (None, ""):
-            raise ValidationError(f"Не задан ключ {field.name}")
+            raise ValidationError(f"Не задан ключ {field.name}", code="missing_key", field=field.name)
         result[field.name] = parse_value(field, payload[field.name])
     return result
 
@@ -214,19 +227,27 @@ def validate_schema_evolution(current: list[FieldSchema], updated: list[FieldSch
         if previous is None:
             if field.required or field.primary_key:
                 raise ValidationError(
-                    f"Новое поле {field.name} должно быть необязательным и не может сразу стать первичным ключом"
+                    f"Новое поле {field.name} должно быть необязательным и не может сразу стать первичным ключом",
+                    code="schema_new_field",
+                    field=field.name,
                 )
             continue
         if previous.field_id is not None:
             matched_ids.add(previous.field_id)
         if previous.type != field.type and (previous.type, field.type) not in TYPE_PROMOTIONS:
             raise ValidationError(
-                f"Нельзя изменить тип поля {previous.name} с {previous.type.value} на {field.type.value}"
+                f"Нельзя изменить тип поля {previous.name} с {previous.type.value} на {field.type.value}",
+                code="schema_type_change",
+                field=previous.name,
             )
         if field.primary_key and not field.required:
-            raise ValidationError(f"Поле первичного ключа {field.name} должно быть обязательным")
+            raise ValidationError(
+                f"Поле первичного ключа {field.name} должно быть обязательным",
+                code="schema_pk_required",
+                field=field.name,
+            )
     if not any(field.primary_key for field in updated):
-        raise ValidationError("Нужно указать хотя бы одно поле первичного ключа")
+        raise ValidationError("Нужно указать хотя бы одно поле первичного ключа", code="missing_primary_key_field")
     dropped = [field.name for field in current if field.field_id not in matched_ids and field.name not in {item.name for item in updated}]
     if dropped and len(updated) == 0:
-        raise ValidationError("Схема должна содержать хотя бы одно поле")
+        raise ValidationError("Схема должна содержать хотя бы одно поле", code="empty_schema")

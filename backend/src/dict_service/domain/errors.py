@@ -1,10 +1,21 @@
 class DomainError(Exception):
     code = "domain_error"
 
-    def __init__(self, message: str, *, details: dict[str, object] | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, object] | None = None,
+        errors: list[dict[str, object]] | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.details = details or {}
+        self.errors = errors
+
+
+def field_error(code: str, msg: str, field: str | None = None) -> dict[str, object]:
+    return {"field": field, "code": code, "msg": msg}
 
 
 class NotFoundError(DomainError):
@@ -13,6 +24,21 @@ class NotFoundError(DomainError):
 
 class ValidationError(DomainError):
     code = "validation_error"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, object] | None = None,
+        errors: list[dict[str, object]] | None = None,
+        code: str = "validation_error",
+        field: str | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            details=details,
+            errors=errors if errors is not None else [field_error(code, message, field)],
+        )
 
 
 class ConflictError(DomainError):

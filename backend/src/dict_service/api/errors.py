@@ -31,6 +31,30 @@ STATUS = {
     QueryEngineError: 502,
 }
 
+
+def _pydantic_field(loc: object) -> str | None:
+    if not isinstance(loc, (list, tuple)):
+        return None
+    last = next((part for part in reversed(loc) if isinstance(part, str)), None)
+    if last is None or last == "body":
+        return None
+    return last
+
+
+def _pydantic_error(item: dict) -> dict[str, object]:
+    return {"field": _pydantic_field(item.get("loc")), "code": item.get("type"), "msg": item.get("msg")}
+
+
+def _problem_extensions(exc: DomainError) -> tuple[object, dict[str, object] | None]:
+    details = exc.details or None
+    if isinstance(exc, ValidationError):
+        errors = exc.errors or [{"field": None, "code": "validation_error", "msg": exc.message}]
+        return errors, details
+    if exc.errors:
+        return exc.errors, details
+    return (exc.details or None), None
+
+
 TITLES = {
     400: "Bad Request",
     401: "Unauthorized",
@@ -74,14 +98,17 @@ def register_error_handlers(app: FastAPI) -> None:
                 status = code
                 break
         headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+        errors, details = _problem_extensions(exc)
+        extra: dict[str, object] = {"code": exc.code, "errors": errors}
+        if isinstance(exc, ValidationError) or details is not None or exc.errors:
+            extra["details"] = details
         return problem_response(
             status,
             detail=exc.message,
             type_uri=f"https://local-dict-service/problems/{exc.code}",
             instance=str(request.url.path),
             headers=headers,
-            code=exc.code,
-            errors=exc.details or None,
+            **extra,
         )
 
     @app.exception_handler(StarletteHTTPException)
@@ -97,9 +124,7 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-        errors = []
-        for item in exc.errors():
-            errors.append({"loc": item.get("loc"), "msg": item.get("msg"), "type": item.get("type")})
+        errors = [_pydantic_error(item) for item in exc.errors()]
         return problem_response(
             422,
             detail="Request validation failed",
@@ -107,6 +132,7 @@ def register_error_handlers(app: FastAPI) -> None:
             instance=str(request.url.path),
             code="validation_error",
             errors=errors,
+            details=None,
         )
 
     @app.exception_handler(Exception)

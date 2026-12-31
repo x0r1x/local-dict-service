@@ -205,6 +205,10 @@ test("снимок отключает правку и удаление, отка
   await page.keyboard.press("Escape");
 
   await page.getByTestId("tab-history").click();
+  await expect(page.getByTestId("snapshot-rollback").first()).toBeDisabled();
+  await page.getByTestId("history-current").click();
+  await expect(page.getByTestId("records-table")).toBeVisible();
+  await page.getByTestId("tab-history").click();
   await page.getByTestId("snapshot-rollback").first().click();
   await expect(page.getByTestId("delete-key")).toHaveCount(0);
   await page.getByTestId("confirm-cancel").click();

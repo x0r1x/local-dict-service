@@ -274,14 +274,18 @@ export function RecordPanel({
             >
               Отмена
             </Button>
-            <Button
-              type="submit"
-              className="min-w-28"
-              data-testid={mode === "create" ? "record-insert" : "record-save"}
-              disabled={!writable || saving}
-            >
-              Сохранить
-            </Button>
+            {writable ? (
+              <Button
+                type="submit"
+                className="min-w-28"
+                data-testid={
+                  mode === "create" ? "record-insert" : "record-save"
+                }
+                disabled={saving}
+              >
+                Сохранить
+              </Button>
+            ) : null}
           </SheetFooter>
         </form>
       </SheetContent>

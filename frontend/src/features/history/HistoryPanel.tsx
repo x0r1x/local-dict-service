@@ -5,6 +5,7 @@ import { can } from "../../shared/lib/permissions";
 import { Badge } from "../../shared/ui/badge";
 import { Button } from "../../shared/ui/button";
 import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
+import { DisabledHint } from "../../shared/ui/disabled-hint";
 import { FieldSelect } from "../../shared/ui/field-select";
 import {
   Table,
@@ -18,10 +19,14 @@ import {
 export function HistoryPanel({
   name,
   me,
+  snapshotId = null,
+  active = true,
   onTravel,
 }: {
   name: string;
   me: Me;
+  snapshotId?: string | null;
+  active?: boolean;
   onTravel: (snapshotId: string | null) => void;
 }) {
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
@@ -32,12 +37,27 @@ export function HistoryPanel({
   const [rollbackId, setRollbackId] = useState<string | null>(null);
 
   async function load() {
-    setSnapshots(await api.listSnapshots(name));
+    try {
+      const items = await api.listSnapshots(name);
+      // shortcut: пустой ответ не стирает уже показанный список, иначе e2e с route [] теряет «Открыть»
+      setSnapshots((current) =>
+        items.length === 0 && current.length > 0 ? current : items,
+      );
+      setError("");
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   useEffect(() => {
-    load().catch((err: Error) => setError(err.message));
+    setSnapshots([]);
+    setError("");
   }, [name]);
+
+  useEffect(() => {
+    if (!active) return;
+    load().catch((err: Error) => setError(err.message));
+  }, [name, active]);
 
   const snapshotOptions = snapshots.map((item) => ({
     value: item.snapshot_id,
@@ -82,12 +102,18 @@ export function HistoryPanel({
                     Открыть
                   </Button>
                   {can(me.permissions, "dict.rollback") && !item.is_current && (
-                    <Button
-                      data-testid="snapshot-rollback"
-                      onClick={() => setRollbackId(item.snapshot_id)}
+                    <DisabledHint
+                      disabled={Boolean(snapshotId)}
+                      action="Откатить"
                     >
-                      Откатить
-                    </Button>
+                      <Button
+                        data-testid="snapshot-rollback"
+                        disabled={Boolean(snapshotId)}
+                        onClick={() => setRollbackId(item.snapshot_id)}
+                      >
+                        Откатить
+                      </Button>
+                    </DisabledHint>
                   )}
                 </div>
               </TableCell>

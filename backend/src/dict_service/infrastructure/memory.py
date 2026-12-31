@@ -196,6 +196,36 @@ class InMemoryDictionaryStore:
             return deepcopy(self.history_rows[name][chosen])
         return deepcopy(self.rows[name])
 
+    def find_records_for_write(
+        self,
+        name: str,
+        *,
+        keys: list[dict[str, Any]],
+        unique_fields: list[str],
+        candidates: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        dictionary = self.get_dictionary(name)
+        key_tuples = {record_key(dictionary, key) for key in keys}
+        unique_wanted = {
+            field: {candidate.get(field) for candidate in candidates if candidate.get(field) is not None}
+            for field in unique_fields
+        }
+        matched: list[dict[str, Any]] = []
+        for row in self.rows[name]:
+            if record_key(dictionary, row) in key_tuples:
+                matched.append(deepcopy(row))
+                continue
+            if any(row.get(field) in values for field, values in unique_wanted.items() if values):
+                matched.append(deepcopy(row))
+        return matched
+
+    def current_records(self, name: str) -> list[dict[str, Any]]:
+        dictionary = self.get_dictionary(name)
+        rows = self.rows[name]
+        if dictionary.historized:
+            rows = [row for row in rows if row.get("is_current")]
+        return deepcopy(rows)
+
     def get_record(self, name: str, key: dict[str, Any]) -> dict[str, Any]:
         dictionary = self.get_dictionary(name)
         key_tuple = record_key(dictionary, key)

@@ -284,19 +284,7 @@ test("операции, автор и комментарий видны в ис�
   expect(snapshots.some((item) => item.comment === "добавление")).toBeTruthy();
 });
 
-function isServiceStep(items: SnapshotRow[], snapshot: SnapshotRow) {
-  if (snapshot.summary.operation !== "delete") return false;
-  if (snapshot.summary["total-records"] !== "0") return false;
-  return items.some(
-    (child) =>
-      child.parent_id === snapshot.snapshot_id &&
-      child.summary.operation === "append" &&
-      child.author === snapshot.author &&
-      child.comment === snapshot.comment,
-  );
-}
-
-test("удаление последней записи с append-потомком подписано Служебный шаг записи", async ({
+test("удаление последней записи SCD1 — видимый итоговый снимок", async ({
   page,
 }) => {
   const name = await seedHistory(page);
@@ -305,14 +293,20 @@ test("удаление последней записи с append-потомко�
   await confirmAction(page, true);
   await expect(page.getByTestId("records-table")).not.toContainText("H-1");
   const snapshots = await listSnapshots(name);
-  const serviceStep = snapshots.find((item) => isServiceStep(snapshots, item));
-  expect(serviceStep).toBeTruthy();
+  expect(
+    snapshots.every((item) => item.summary?.["dict.service"] !== "true"),
+  ).toBeTruthy();
+  const current = snapshots.find((item) => item.is_current) ?? snapshots[0];
+  expect(current).toBeTruthy();
+  expect(current!.summary?.["dict.service"]).not.toBe("true");
+  expect(current!.summary?.["dict.visible"]).toBe("true");
+  expect(current!.summary?.operation).toBe("delete");
   await openHistory(page);
   await expect(page.getByTestId("history-table")).toContainText(
-    "Служебный шаг записи",
+    "Удаление записей",
   );
   await expect(page.getByTestId("history-table")).not.toContainText(
-    "Удаление записей",
+    "Служебный шаг записи",
   );
 });
 
@@ -455,22 +449,30 @@ test("кнопка истории в шапке открывает вкладк�
 
 test("откат контурный, диалог с датой timestamp", async ({ page }) => {
   const name = await seedHistory(page, { records: 1 });
+  const beforeInsert = await listSnapshots(name);
   await openCreatePanel(page);
   await page.getByTestId("field-code").fill("H-2");
   await page.getByTestId("field-name").fill("Вторая");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("records-table")).toContainText("H-2");
   const snapshots = await listSnapshots(name);
+  expect(snapshots).toHaveLength(beforeInsert.length + 1);
+  expect(
+    snapshots.every((item) => item.summary?.["dict.service"] !== "true"),
+  ).toBeTruthy();
+  const current = snapshots.find((item) => item.is_current) ?? snapshots[0];
+  expect(current).toBeTruthy();
+  expect(current!.summary?.["dict.visible"]).toBe("true");
+  expect(current!.summary?.operation).toBe("append");
+  expect(current!.summary?.["total-records"]).toBe("2");
   const target = snapshots.find(
     (item) => !item.is_current && item.summary?.["total-records"] === "1",
   );
   expect(target).toBeTruthy();
-  const intermediate = snapshots.find((item) => !item.is_current);
-  expect(intermediate).toBeTruthy();
-  expect(intermediate!.snapshot_id).not.toBe(target!.snapshot_id);
+  expect(target!.summary?.["dict.service"]).not.toBe("true");
   await openHistory(page);
   await expect(page.getByTestId("history-table")).toContainText(
-    intermediate!.snapshot_id.slice(-6),
+    target!.snapshot_id.slice(-6),
   );
   const targetRow = page
     .getByTestId("history-table")

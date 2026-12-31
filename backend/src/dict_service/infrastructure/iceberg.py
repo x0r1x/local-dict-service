@@ -18,7 +18,7 @@ from pyiceberg.exceptions import (
     NoSuchTableError,
     TableAlreadyExistsError,
 )
-from pyiceberg.expressions import AlwaysTrue, And, BooleanExpression, EqualTo
+from pyiceberg.expressions import AlwaysTrue, And, BooleanExpression, EqualTo, In, Or
 from pyiceberg.schema import Schema
 from pyiceberg.types import (
     BooleanType,
@@ -157,6 +157,12 @@ def _visible_props(author: str, comment: str, operation: str, extra: dict[str, s
     if extra:
         props.update(extra)
     return props
+
+
+def _or_all(predicates: list[BooleanExpression]) -> BooleanExpression:
+    if len(predicates) == 1:
+        return predicates[0]
+    return Or(*predicates)
 
 
 def _key_filter(dictionary: Dictionary, key: dict[str, Any]) -> BooleanExpression:
@@ -841,6 +847,35 @@ class IcebergDictionaryStore:
         self._load(name)
         return self._rows(name, snapshot_id=snapshot_id, as_of=as_of)
 
+    def find_records_for_write(
+        self,
+        name: str,
+        *,
+        keys: list[dict[str, Any]],
+        unique_fields: list[str],
+        candidates: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        dictionary = self.get_dictionary(name)
+        predicates: list[BooleanExpression] = [_key_filter(dictionary, key) for key in keys]
+        for field in unique_fields:
+            values = [candidate.get(field) for candidate in candidates if candidate.get(field) is not None]
+            if not values:
+                continue
+            unique_values = list(dict.fromkeys(values))
+            if len(unique_values) == 1:
+                predicates.append(EqualTo(term=field, value=unique_values[0]))  # type: ignore[arg-type]
+            else:
+                predicates.append(In(term=field, values=unique_values))  # type: ignore[arg-type]
+        if not predicates:
+            return []
+        return self._rows(name, row_filter=_or_all(predicates))
+
+    def current_records(self, name: str) -> list[dict[str, Any]]:
+        dictionary = self.get_dictionary(name)
+        if dictionary.historized:
+            return self._rows(name, row_filter=EqualTo(term="is_current", value=True))  # type: ignore[arg-type]
+        return self._rows(name)
+
     def get_record(self, name: str, key: dict[str, Any]) -> dict[str, Any]:
         dictionary = self.get_dictionary(name)
         rows = self._rows(name, row_filter=_key_filter(dictionary, key))
@@ -860,12 +895,13 @@ class IcebergDictionaryStore:
             key = {field.name: record.get(field.name) for field in dictionary.fields if field.primary_key}
             if self._rows(name, row_filter=_key_filter(dictionary, key)):
                 raise ConflictError("Запись с таким первичным ключом уже существует")
-            self._write(
-                lambda: table.upsert(
-                    self._arrow(dictionary, [record]),
-                    snapshot_properties=self._props(author, comment, "append"),
-                )
-            )
+            visible = _visible_props(author, comment, "append")
+
+            def commit() -> None:
+                with table.transaction() as txn:
+                    txn.append(self._arrow(dictionary, [record]), snapshot_properties=visible)
+
+            self._write(commit)
             self._assert_single_key(name, dictionary, key)
             return record
 
@@ -881,14 +917,17 @@ class IcebergDictionaryStore:
         with self._lock(name):
             table = self._load(name)
             dictionary = self._to_dictionary(name, table)
-            if not self._rows(name, row_filter=_key_filter(dictionary, key)):
+            predicate = _key_filter(dictionary, key)
+            if not self._rows(name, row_filter=predicate):
                 raise NotFoundError("Запись не найдена")
-            self._write(
-                lambda: table.upsert(
-                    self._arrow(dictionary, [record]),
-                    snapshot_properties=self._props(author, comment, "overwrite"),
-                )
-            )
+            visible = _visible_props(author, comment, "overwrite")
+
+            def commit() -> None:
+                with table.transaction() as txn:
+                    txn.delete(predicate, snapshot_properties={"dict.service": "true"})
+                    txn.append(self._arrow(dictionary, [record]), snapshot_properties=visible)
+
+            self._write(commit)
             return record
 
     def delete_record(self, name: str, key: dict[str, Any], *, author: str, comment: str) -> None:
@@ -898,7 +937,9 @@ class IcebergDictionaryStore:
             predicate = _key_filter(dictionary, key)
             if not self._rows(name, row_filter=predicate):
                 raise NotFoundError("Запись не найдена")
-            self._write(lambda: table.delete(predicate, snapshot_properties=self._props(author, comment, "delete")))
+            self._write(
+                lambda: table.delete(predicate, snapshot_properties=_visible_props(author, comment, "delete"))
+            )
             if self._rows(name, row_filter=predicate):
                 raise ConflictError("Запись не была удалена")
 
@@ -909,24 +950,58 @@ class IcebergDictionaryStore:
             raise ValidationError("Некорректный план изменения")
         with self._lock(name):
             dictionary = self.get_dictionary(name)
-            if change_set.replace_all is not None:
-                next_rows = list(change_set.replace_all)
-            else:
-                next_rows = self._rows(name, stringify=False)
-                delete_keys = {self._physical_key(dictionary, item) for item in change_set.deletes}
-                next_rows = [row for row in next_rows if self._physical_key(dictionary, row) not in delete_keys]
-                for updated in change_set.updates:
-                    key = self._physical_key(dictionary, updated)
-                    next_rows = [updated if self._physical_key(dictionary, row) == key else row for row in next_rows]
-                next_rows.extend(change_set.inserts)
             table = self._load(name)
-            self._write(
-                lambda: table.overwrite(
-                    self._arrow(dictionary, next_rows),
-                    snapshot_properties=self._props(author, comment, "overwrite"),
-                )
-            )
+            steps = self._changeset_steps(dictionary, change_set)
+            if not steps:
+                return 0
+            visible = _visible_props(author, comment, "overwrite")
+
+            def commit() -> None:
+                with table.transaction() as txn:
+                    last = len(steps) - 1
+                    for index, (kind, payload) in enumerate(steps):
+                        props = visible if index == last else {"dict.service": "true"}
+                        if kind == "delete":
+                            txn.delete(payload, snapshot_properties=props)
+                        else:
+                            txn.append(self._arrow(dictionary, payload), snapshot_properties=props)  # type: ignore[arg-type]
+
+            self._write(commit)
             return len(change_set.inserts) + len(change_set.updates) + len(change_set.deletes)
+
+    def _changeset_steps(
+        self, dictionary: Dictionary, change_set: object
+    ) -> list[tuple[str, BooleanExpression | list[dict[str, Any]]]]:
+        from dict_service.domain.scd.base import ChangeSet
+
+        assert isinstance(change_set, ChangeSet)
+        steps: list[tuple[str, BooleanExpression | list[dict[str, Any]]]] = []
+        if change_set.replace_all is not None:
+            steps.append(("delete", AlwaysTrue()))
+            steps.append(("append", list(change_set.replace_all)))
+            return steps
+        delete_rows = [*change_set.deletes, *change_set.updates]
+        if delete_rows:
+            steps.append(("delete", _or_all([self._row_delete_filter(dictionary, row) for row in delete_rows])))
+        if dictionary.historized:
+            appended = [*change_set.updates, *change_set.inserts]
+            if appended:
+                steps.append(("append", appended))
+        else:
+            if change_set.updates:
+                steps.append(("append", list(change_set.updates)))
+            if change_set.inserts:
+                steps.append(("append", list(change_set.inserts)))
+        return steps
+
+    def _row_delete_filter(self, dictionary: Dictionary, row: dict[str, Any]) -> BooleanExpression:
+        predicate = _key_filter(dictionary, row)
+        if not dictionary.historized:
+            return predicate
+        stamp = row.get(dictionary.valid_from_column)
+        if isinstance(stamp, str):
+            stamp = datetime.fromisoformat(stamp)
+        return And(predicate, EqualTo(term=dictionary.valid_from_column, value=stamp))  # type: ignore[arg-type]
 
     def _physical_key(self, dictionary: Dictionary, row: dict[str, Any]) -> tuple[Any, ...]:
         key = tuple(row.get(field.name) for field in dictionary.fields if field.primary_key)
@@ -943,12 +1018,14 @@ class IcebergDictionaryStore:
         with self._lock(name):
             table = self._load(name)
             dictionary = self._to_dictionary(name, table)
-            self._write(
-                lambda: table.overwrite(
-                    self._arrow(dictionary, records),
-                    snapshot_properties=self._props(author, comment, "overwrite"),
-                )
-            )
+            visible = _visible_props(author, comment, "overwrite")
+
+            def commit() -> None:
+                with table.transaction() as txn:
+                    txn.delete(AlwaysTrue(), snapshot_properties={"dict.service": "true"})
+                    txn.append(self._arrow(dictionary, records), snapshot_properties=visible)
+
+            self._write(commit)
             return len(records)
 
     def append_records(self, name: str, records: list[dict[str, Any]], *, author: str, comment: str) -> int:
@@ -958,7 +1035,7 @@ class IcebergDictionaryStore:
             self._write(
                 lambda: table.append(
                     self._arrow(dictionary, records),
-                    snapshot_properties=self._props(author, comment, "append"),
+                    snapshot_properties=_visible_props(author, comment, "append"),
                 )
             )
             return len(records)

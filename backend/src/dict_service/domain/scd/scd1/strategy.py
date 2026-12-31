@@ -83,7 +83,7 @@ class Scd1Strategy:
             self.validate_invariants(dictionary, records)
             return ChangeSet(replace_all=records)
         if mode != "append":
-            raise ValidationError("Режим импорта должен быть append или replace")
+            raise ValidationError("Режим импорта должен быть append или replace", code="invalid_import_mode")
         working = list(rows)
         inserts: list[dict[str, Any]] = []
         updates: list[dict[str, Any]] = []

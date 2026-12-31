@@ -763,7 +763,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -794,7 +809,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -823,7 +853,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -852,7 +897,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -885,7 +945,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -914,7 +989,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -947,7 +1037,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -978,7 +1083,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1009,7 +1129,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1046,7 +1181,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1089,7 +1239,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1128,7 +1293,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1167,7 +1347,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1202,7 +1397,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1246,7 +1456,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1281,7 +1506,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1314,7 +1554,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1353,7 +1608,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1388,7 +1658,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1423,7 +1708,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1460,7 +1760,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1493,7 +1808,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1524,7 +1854,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1558,7 +1903,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };
@@ -1595,7 +1955,22 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": Record<string, never>;
+                    "application/problem+json": {
+                        type?: string;
+                        title?: string;
+                        status?: number;
+                        detail?: string;
+                        instance?: string;
+                        code?: string;
+                        errors?: {
+                            field: string | null;
+                            code: string;
+                            msg: string;
+                        }[];
+                        details?: {
+                            [key: string]: unknown;
+                        } | null;
+                    };
                 };
             };
         };

@@ -17,7 +17,7 @@ class ImpalaQueryEngine:
         if not self._settings.impala_host:
             return
         if not IDENT_RE.match(namespace) or not IDENT_RE.match(table):
-            raise ValidationError("Некорректное имя таблицы для Impala")
+            raise ValidationError("Некорректное имя таблицы для Impala", code="invalid_table_name")
         try:
             from impala.dbapi import connect
         except ImportError as exc:

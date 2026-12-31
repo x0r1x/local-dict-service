@@ -78,7 +78,34 @@ def create_app(
         )
         problem = {
             "description": "RFC 9457 problem details",
-            "content": {"application/problem+json": {"schema": {"type": "object"}}},
+            "content": {
+                "application/problem+json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string"},
+                            "title": {"type": "string"},
+                            "status": {"type": "integer"},
+                            "detail": {"type": "string"},
+                            "instance": {"type": "string"},
+                            "code": {"type": "string"},
+                            "errors": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": ["field", "code", "msg"],
+                                    "properties": {
+                                        "field": {"type": ["string", "null"]},
+                                        "code": {"type": "string"},
+                                        "msg": {"type": "string"},
+                                    },
+                                },
+                            },
+                            "details": {"type": ["object", "null"], "additionalProperties": True},
+                        },
+                    }
+                }
+            },
         }
         for path_item in schema.get("paths", {}).values():
             for operation in path_item.values():

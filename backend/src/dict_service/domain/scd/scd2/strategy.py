@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dict_service.domain.errors import ConflictError, NotFoundError, ValidationError
+from dict_service.domain.errors import ConflictError, NotFoundError, ValidationError, field_error
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType
 from dict_service.domain.scd.base import ChangeSet, ValidityInterval
 from dict_service.domain.validation import assert_unique, record_key
@@ -25,10 +25,10 @@ SYSTEM_FLAGS = (FLAG_CURRENT, FLAG_DELETED, CHANGED_BY, CHANGE_COMMENT)
 def resolve_validity_columns(preset: str, valid_from: str | None, valid_to: str | None) -> tuple[str, str]:
     if preset == "custom":
         if not valid_from or not valid_to:
-            raise ValidationError("Для custom нужно задать имена колонок начала и окончания")
+            raise ValidationError("Для custom нужно задать имена колонок начала и окончания", code="missing_interval_columns")
         return valid_from, valid_to
     if preset not in PRESETS:
-        raise ValidationError("Пресет интервала должен быть valid, start_end или custom")
+        raise ValidationError("Пресет интервала должен быть valid, start_end или custom", code="invalid_validity_preset")
     return PRESETS[preset]
 
 
@@ -47,9 +47,13 @@ def attach_system_fields(fields: list[FieldSchema], valid_from: str, valid_to: s
     reserved = {valid_from, valid_to, *SYSTEM_FLAGS}
     clash = [field.name for field in fields if field.name in reserved]
     if clash:
-        raise ValidationError("Имена системных колонок SCD2 заняты", details={"fields": clash})
+        raise ValidationError(
+            "Имена системных колонок SCD2 заняты",
+            details={"fields": clash},
+            errors=[field_error("scd2_column_conflict", "Имена системных колонок SCD2 заняты", name) for name in clash],
+        )
     if valid_from == valid_to:
-        raise ValidationError("Колонки начала и окончания интервала должны различаться")
+        raise ValidationError("Колонки начала и окончания интервала должны различаться", code="interval_columns_equal")
     return [*fields, *system_fields(valid_from, valid_to)]
 
 
@@ -63,15 +67,21 @@ def require_zoned_moment(value: datetime | str | None) -> datetime | None:
         return None
     if isinstance(value, datetime):
         if value.tzinfo is None:
-            raise ValidationError("Момент времени должен содержать часовой пояс, например 2024-06-10T10:00:00Z")
+            raise ValidationError(
+                "Момент времени должен содержать часовой пояс, например 2024-06-10T10:00:00Z",
+                code="timezone_required",
+            )
         return value.astimezone(UTC).replace(tzinfo=None)
     text = str(value).strip()
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise ValidationError("Некорректная дата действия") from exc
+        raise ValidationError("Некорректная дата действия", code="invalid_effective_at") from exc
     if parsed.tzinfo is None:
-        raise ValidationError("Момент времени должен содержать часовой пояс, например 2024-06-10T10:00:00Z")
+        raise ValidationError(
+            "Момент времени должен содержать часовой пояс, например 2024-06-10T10:00:00Z",
+            code="timezone_required",
+        )
     return parsed.astimezone(UTC).replace(tzinfo=None)
 
 
@@ -79,11 +89,11 @@ def parse_moment(value: datetime | str | None, *, default_now: bool = False) -> 
     if value is None or value == "":
         if default_now:
             return datetime.now(UTC).replace(tzinfo=None)
-        raise ValidationError("Не задана дата действия")
+        raise ValidationError("Не задана дата действия", code="missing_effective_at")
     try:
         moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError as exc:
-        raise ValidationError("Некорректная дата действия") from exc
+        raise ValidationError("Некорректная дата действия", code="invalid_effective_at") from exc
     if moment.tzinfo is not None:
         moment = moment.astimezone(UTC).replace(tzinfo=None)
     return moment
@@ -141,7 +151,11 @@ def business_zone(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(name)
     except ZoneInfoNotFoundError as exc:
-        raise ValidationError("Неизвестный часовой пояс бизнес-даты", details={"timezone": name}) from exc
+        raise ValidationError(
+            "Неизвестный часовой пояс бизнес-даты",
+            details={"timezone": name},
+            code="unknown_timezone",
+        ) from exc
 
 
 def day_end_utc(day: date, timezone: str) -> datetime:
@@ -261,11 +275,15 @@ class Scd2Strategy:
         comment: str,
     ) -> ChangeSet:
         if mode not in {"append", "replace"}:
-            raise ValidationError("Режим импорта должен быть append или replace")
+            raise ValidationError("Режим импорта должен быть append или replace", code="invalid_import_mode")
         counts = Counter(record_key(dictionary, record) for record in records)
         duplicate = next((key for key, count in counts.items() if count > 1), None)
         if duplicate is not None:
-            raise ValidationError("Файл содержит повторяющийся первичный ключ", details={"key": list(duplicate)})
+            raise ValidationError(
+                "Файл содержит повторяющийся первичный ключ",
+                details={"key": list(duplicate)},
+                code="duplicate_key",
+            )
         working = list(rows)
         inserts: list[dict[str, Any]] = []
         updates: list[dict[str, Any]] = []
@@ -353,17 +371,20 @@ class Scd2Strategy:
                 if interval.valid_to < interval.valid_from or (
                     interval.valid_to == interval.valid_from and not row.get(FLAG_DELETED)
                 ):
-                    raise ValidationError(f"Пустой интервал версии ключа {key}")
+                    raise ValidationError(f"Пустой интервал версии ключа {key}", code="empty_interval")
                 if previous_end is not None and interval.valid_from < previous_end:
                     raise ConflictError(f"Интервалы версий ключа {key} пересекаются")
                 if previous_end is not None and interval.valid_from > previous_end and not previous_deleted:
-                    raise ValidationError(f"Разрыв между версиями ключа {key}")
+                    raise ValidationError(f"Разрыв между версиями ключа {key}", code="version_gap")
                 previous_end = interval.valid_to
                 previous_deleted = bool(row.get(FLAG_DELETED))
                 if row.get(FLAG_CURRENT) and not row.get(FLAG_DELETED):
                     open_count += 1
                     if interval.valid_to != OPEN_END:
-                        raise ValidationError("Открытая версия должна заканчиваться максимальной датой")
+                        raise ValidationError(
+                            "Открытая версия должна заканчиваться максимальной датой",
+                            code="open_version_end",
+                        )
             if open_count > 1:
                 raise ConflictError(f"У ключа {key} больше одной текущей версии")
 

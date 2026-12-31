@@ -55,7 +55,7 @@ def _require_match(
 async def _read_upload(file: UploadFile, limit: int) -> bytes:
     content = await file.read(limit + 1)
     if len(content) > limit:
-        raise ValidationError("Файл превышает допустимый размер")
+        raise ValidationError("Файл превышает допустимый размер", code="file_too_large")
     return content
 
 
@@ -63,9 +63,9 @@ def _parse_mapping(raw: str) -> dict[str, str]:
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise ValidationError("mapping должен быть JSON-объектом") from exc
+        raise ValidationError("mapping должен быть JSON-объектом", code="invalid_mapping") from exc
     if not isinstance(parsed, dict) or not all(isinstance(key, str) and isinstance(value, str) for key, value in parsed.items()):
-        raise ValidationError("mapping должен быть объектом строк")
+        raise ValidationError("mapping должен быть объектом строк", code="invalid_mapping")
     return parsed
 
 

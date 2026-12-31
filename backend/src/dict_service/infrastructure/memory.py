@@ -135,7 +135,11 @@ class InMemoryDictionaryStore:
                 previous = current_by_name.get(field.name)
             if previous is not None and field.required and not previous.required:
                 if any(row.get(previous.name) is None for row in self.rows[name]):
-                    raise ValidationError(f"Поле {field.name} содержит пустые значения")
+                    raise ValidationError(
+                        f"Поле {field.name} содержит пустые значения",
+                        code="schema_required",
+                        field=field.name,
+                    )
         table.fields = fields
         if title is not None:
             table.title = title

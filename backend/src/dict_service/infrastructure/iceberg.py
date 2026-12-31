@@ -18,7 +18,7 @@ from pyiceberg.exceptions import (
     NoSuchTableError,
     TableAlreadyExistsError,
 )
-from pyiceberg.expressions import And, BooleanExpression, EqualTo
+from pyiceberg.expressions import AlwaysTrue, And, BooleanExpression, EqualTo
 from pyiceberg.schema import Schema
 from pyiceberg.types import (
     BooleanType,
@@ -36,7 +36,7 @@ from dict_service.application.querying import apply_query
 from dict_service.config import Settings
 from dict_service.domain.errors import ConflictError, ForbiddenError, NotFoundError, PreconditionError, ValidationError
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType, RecordPage, SnapshotDiff, SnapshotInfo
-from dict_service.domain.validation import record_key, validate_table_name
+from dict_service.domain.validation import snapshot_row_key, validate_table_name
 from dict_service.infrastructure.hive_compat import patch_hive_client
 
 TYPE_MAP = {
@@ -146,6 +146,17 @@ def _summary_map(snapshot: Any) -> dict[str, str]:
 
 def _unique_names(fields: list[FieldSchema]) -> list[str]:
     return sorted(field.name for field in fields if field.unique and not field.primary_key)
+
+
+def _is_service_snapshot(snapshot: Any) -> bool:
+    return _summary_map(snapshot).get("dict.service") == "true"
+
+
+def _visible_props(author: str, comment: str, operation: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    props = {"author": author, "comment": comment, "dict.operation": operation, "dict.visible": "true"}
+    if extra:
+        props.update(extra)
+    return props
 
 
 def _key_filter(dictionary: Dictionary, key: dict[str, Any]) -> BooleanExpression:
@@ -394,7 +405,7 @@ class IcebergDictionaryStore:
             qualified_name=f"{schema}.{name}" if schema else name,
         )
 
-    def _schema(self, fields: list[FieldSchema]) -> Schema:
+    def _schema(self, fields: list[FieldSchema], valid_from_column: str | None = None) -> Schema:
         nested = []
         identifier_ids = []
         for index, field in enumerate(fields, start=1):
@@ -408,7 +419,7 @@ class IcebergDictionaryStore:
                     doc=field.description or None,
                 )
             )
-            if field.primary_key or field.name == getattr(self, "_pending_valid_from", None):
+            if field.primary_key or (valid_from_column is not None and field.name == valid_from_column):
                 identifier_ids.append(field_id)
         return Schema(*nested, identifier_field_ids=identifier_ids)
 
@@ -500,13 +511,13 @@ class IcebergDictionaryStore:
             raise ForbiddenError(f"Схема {schema} недоступна. Выберите схему из списка разрешённых.")
         location = f"{database_location}/{dictionary.name}"
         ident = f"{schema}.{dictionary.name}"
-        self._pending_valid_from = dictionary.valid_from_column if dictionary.historized else None
+        valid_from = dictionary.valid_from_column if dictionary.historized else None
 
         def create() -> None:
             try:
                 table = self._catalog.create_table(
                     ident,
-                    schema=self._schema(dictionary.fields),
+                    schema=self._schema(dictionary.fields, valid_from),
                     location=location,
                     properties=self._table_properties(dictionary),
                 )
@@ -657,60 +668,73 @@ class IcebergDictionaryStore:
             dropping_identifier = any(
                 field.field_id in current_pk_ids and field.field_id not in matched_ids for field in current_fields
             )
-            current_pk = [field.name for field in self._to_dictionary(name, table).fields if field.primary_key]
+            dictionary = self._to_dictionary(name, table)
+            current_pk = [field.name for field in dictionary.fields if field.primary_key]
             if dropping_identifier or current_pk != requested_pk:
                 rows = self._rows(name)
                 keys = [tuple(row.get(field_name) for field_name in requested_pk) for row in rows]
                 if any(any(part is None for part in key) for key in keys) or len(keys) != len(set(keys)):
                     raise ValidationError("Новый первичный ключ должен быть заполнен и уникален в текущих данных")
+            for field in fields:
+                previous = previous_field(field)
+                if previous is not None and field.required and not previous.required:
+                    try:
+                        scanned = table.scan(selected_fields=(previous.name,)).to_arrow()
+                    except Exception as exc:
+                        if _is_access_denied(exc):
+                            raise _forbidden_from(exc) from exc
+                        raise
+                    if scanned[previous.name].null_count:
+                        raise ValidationError(f"Поле {field.name} содержит пустые значения")
 
-            try:
-                with table.update_schema(allow_incompatible_changes=True) as update:
-                    for field in fields:
-                        previous = previous_field(field)
-                        if previous is None:
-                            update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
-                            continue
-                        # Updates address the current schema name; rename happens after them.
-                        if (previous.doc or "") != (field.description or ""):
-                            update.update_column(previous.name, doc=field.description or "")
-                        previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
-                        if previous_type and previous_type != field.type:
-                            update.update_column(previous.name, field_type=TYPE_MAP[field.type]())
-                        if previous.required and not field.required:
-                            update.make_column_optional(previous.name)
-                        if previous.name != field.name:
-                            update.rename_column(previous.name, field.name)
-                    update.set_identifier_fields(*requested_pk)
-                    for field in current_fields:
-                        if field.field_id not in matched_ids:
-                            update.delete_column(field.name)
-            except Exception as exc:
-                if _is_access_denied(exc):
-                    raise _forbidden_from(exc) from exc
-                raise
-
-            table = self._load(name)
-            props = {UNIQUE_PROP: json.dumps(_unique_names(fields))}
+            identifier_fields = list(requested_pk)
+            if dictionary.historized and dictionary.valid_from_column not in identifier_fields:
+                identifier_fields.append(dictionary.valid_from_column)
+            props = {
+                UNIQUE_PROP: json.dumps(_unique_names(fields)),
+                "dict.business-key": json.dumps(requested_pk),
+            }
             if title is not None:
                 props["dict.title"] = title
             if description is not None:
                 props["dict.description"] = description
-            try:
+
+            def apply_schema(update) -> None:
+                for field in fields:
+                    previous = previous_field(field)
+                    if previous is None:
+                        update.add_column(field.name, TYPE_MAP[field.type](), field.description or None)
+                        continue
+                    # Updates address the current schema name; rename happens after them.
+                    if (previous.doc or "") != (field.description or ""):
+                        update.update_column(previous.name, doc=field.description or "")
+                    previous_type = REVERSE_TYPE.get(type(previous.field_type).__name__)
+                    if previous_type and previous_type != field.type:
+                        update.update_column(previous.name, field_type=TYPE_MAP[field.type]())
+                    if previous.required and not field.required:
+                        update.make_column_optional(previous.name)
+                    if not previous.required and field.required:
+                        update.update_column(previous.name, required=True)
+                    if previous.name != field.name:
+                        update.rename_column(previous.name, field.name)
+                update.set_identifier_fields(*identifier_fields)
+                for field in current_fields:
+                    if field.field_id not in matched_ids:
+                        update.delete_column(field.name)
+
+            def commit() -> None:
                 with table.transaction() as txn:
+                    with txn.update_schema(allow_incompatible_changes=True) as update:
+                        apply_schema(update)
                     txn.set_properties(props)
-            except Exception as exc:
-                if _is_access_denied(exc):
-                    raise _forbidden_from(exc) from exc
-                raise
-            table = self._load(name)
-            dictionary = self._to_dictionary(name, table)
-            self._write(
-                lambda: table.append(
-                    self._arrow(dictionary, []),
-                    snapshot_properties=self._props(author, comment, "schema"),
-                )
-            )
+                    staged = self._to_dictionary(name, table)
+                    staged.fields = fields
+                    txn.append(
+                        self._arrow(staged, []),
+                        snapshot_properties=_visible_props(author, comment, "schema"),
+                    )
+
+            self._write(commit)
             committed = self.get_dictionary(name)
             if not self._schema_matches(committed.fields, fields):
                 raise ValidationError(
@@ -732,6 +756,15 @@ class IcebergDictionaryStore:
     ) -> list[dict[str, Any]]:
         table = self._load(name)
         resolved = snapshot_id
+        if resolved is not None:
+            try:
+                snapshot = table.snapshot_by_id(resolved)
+            except Exception as exc:
+                if _is_access_denied(exc):
+                    raise _forbidden_from(exc) from exc
+                raise
+            if snapshot is None or _is_service_snapshot(snapshot):
+                raise NotFoundError("Снимок не найден")
         if as_of is not None and resolved is None:
             try:
                 snapshot = table.snapshot_as_of_timestamp(int(_aware(as_of).timestamp() * 1000))
@@ -741,7 +774,12 @@ class IcebergDictionaryStore:
                 raise
             if snapshot is None:
                 return []
-            resolved = snapshot.snapshot_id
+            if _is_service_snapshot(snapshot):
+                resolved = self._user_snapshot_as_of(table, as_of)
+                if resolved is None:
+                    raise NotFoundError("Снимок не найден")
+            else:
+                resolved = snapshot.snapshot_id
         scan_kwargs: dict[str, Any] = {}
         if resolved:
             scan_kwargs["snapshot_id"] = resolved
@@ -938,6 +976,8 @@ class IcebergDictionaryStore:
         result = []
         for snapshot in reversed(snapshots):
             summary = _summary_map(snapshot)
+            if summary.get("dict.service") == "true":
+                continue
             operation = summary.get("dict.operation") or summary.get("operation") or ""
             result.append(
                 SnapshotInfo(
@@ -957,8 +997,8 @@ class IcebergDictionaryStore:
         dictionary = self.get_dictionary(name)
         left_rows = self._rows(name, snapshot_id=left_id)
         right_rows = self._rows(name, snapshot_id=right_id)
-        left = {record_key(dictionary, row): row for row in left_rows}
-        right = {record_key(dictionary, row): row for row in right_rows}
+        left = {snapshot_row_key(dictionary, row): row for row in left_rows}
+        right = {snapshot_row_key(dictionary, row): row for row in right_rows}
         key_fields = [field.name for field in dictionary.fields if field.primary_key]
         changed = []
         for key in left.keys() & right.keys():
@@ -977,25 +1017,76 @@ class IcebergDictionaryStore:
             key_fields=key_fields,
         )
 
-    def _is_ancestor(self, table, snapshot_id: int) -> bool:
-        current = table.current_snapshot()
-        if current is None:
-            return False
-        seen: set[int] = set()
-        snapshot = current
-        while snapshot is not None:
-            if snapshot.snapshot_id == snapshot_id:
-                return True
-            if snapshot.snapshot_id in seen or snapshot.parent_snapshot_id is None:
-                return False
-            seen.add(snapshot.snapshot_id)
+    def _user_snapshot_as_of(self, table, as_of: datetime) -> int | None:
+        limit = int(_aware(as_of).timestamp() * 1000)
+        chosen = None
+        for entry in table.metadata.snapshot_log:
+            if entry.timestamp_ms > limit:
+                continue
             try:
-                snapshot = table.snapshot_by_id(snapshot.parent_snapshot_id)
+                snapshot = table.snapshot_by_id(entry.snapshot_id)
             except Exception as exc:
                 if _is_access_denied(exc):
                     raise _forbidden_from(exc) from exc
                 raise
-        return False
+            if snapshot is not None and not _is_service_snapshot(snapshot):
+                chosen = snapshot.snapshot_id
+        return chosen
+
+    def _target_schema(self, table, snapshot) -> Schema:
+        schema_id = snapshot.schema_id
+        if schema_id is None:
+            return table.schema()
+        schemas = table.schemas()
+        target = schemas.get(schema_id)
+        if target is None:
+            raise ConflictError("Схему целевого снимка нельзя восстановить")
+        return target
+
+    def _align_schema(self, update, current: Schema, target: Schema) -> None:
+        current_by_id = {field.field_id: field for field in current.fields}
+        target_by_id = {field.field_id: field for field in target.fields}
+        for field in target.fields:
+            if field.field_id not in current_by_id:
+                update.add_column(field.name, field.field_type, field.doc, required=field.required)
+        for field_id, wanted in target_by_id.items():
+            previous = current_by_id.get(field_id)
+            if previous is None:
+                continue
+            if (previous.doc or "") != (wanted.doc or ""):
+                update.update_column(previous.name, doc=wanted.doc or "")
+            if previous.field_type != wanted.field_type:
+                update.update_column(previous.name, field_type=wanted.field_type)
+            if previous.required and not wanted.required:
+                update.make_column_optional(previous.name)
+            if not previous.required and wanted.required:
+                update.update_column(previous.name, required=True)
+            if previous.name != wanted.name:
+                update.rename_column(previous.name, wanted.name)
+        for field in current.fields:
+            if field.field_id not in target_by_id:
+                update.delete_column(field.name)
+        identifier_names = [field.name for field in target.fields if field.field_id in set(target.identifier_field_ids or [])]
+        if identifier_names:
+            update.set_identifier_fields(*identifier_names)
+
+    def _arrow_schema(self, schema: Schema, rows: list[dict[str, Any]]) -> pa.Table:
+        arrays = {}
+        schema_fields = []
+        for field in schema.fields:
+            iceberg_type = type(field.field_type).__name__
+            field_type = REVERSE_TYPE.get(iceberg_type, FieldType.STRING)
+            schema_fields.append(pa.field(field.name, ARROW_MAP[field_type], nullable=not field.required))
+            values = []
+            for row in rows:
+                value = row.get(field.name)
+                if field_type == FieldType.TIMESTAMP and isinstance(value, str):
+                    value = datetime.fromisoformat(value)
+                elif field_type == FieldType.DATE and isinstance(value, str):
+                    value = datetime.fromisoformat(value).date()
+                values.append(value)
+            arrays[field.name] = values
+        return pa.Table.from_pydict(arrays, schema=pa.schema(schema_fields))
 
     def rollback(self, name: str, snapshot_id: int, *, author: str, comment: str) -> SnapshotInfo:
         with self._lock(name):
@@ -1006,31 +1097,71 @@ class IcebergDictionaryStore:
                 if _is_access_denied(exc):
                     raise _forbidden_from(exc) from exc
                 raise
-            if snapshot is None:
+            if snapshot is None or _is_service_snapshot(snapshot):
                 raise NotFoundError("Снимок не найден")
             current = table.current_snapshot()
             if current is not None and current.snapshot_id == snapshot_id:
                 raise ConflictError("Нельзя откатиться к текущему снимку")
-            if not self._is_ancestor(table, snapshot_id):
-                raise ConflictError("Откат возможен только к предку текущего снимка")
             try:
-                table.manage_snapshots().rollback_to_snapshot(snapshot_id).commit()
-            except ValueError as exc:
-                raise ConflictError(str(exc)) from exc
-            except CommitFailedException as exc:
-                raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
+                target_schema = self._target_schema(table, snapshot)
+                restored = self._rows(name, snapshot_id=snapshot_id, stringify=False)
+            except (NotFoundError, ConflictError, ForbiddenError):
+                raise
             except Exception as exc:
                 if _is_access_denied(exc):
                     raise _forbidden_from(exc) from exc
-                raise
-            table = self._load(name)
+                raise ConflictError("Схему целевого снимка нельзя восстановить") from exc
             dictionary = self._to_dictionary(name, table)
-            restored = self._rows(name, stringify=False)
-            # rollback_to_snapshot only moves the current pointer; write an auditable snapshot.
-            self._write(
-                lambda: table.overwrite(
-                    self._arrow(dictionary, restored),
-                    snapshot_properties=self._props(author, comment or f"rollback to {snapshot_id}", "rollback"),
-                )
+            validity = {dictionary.valid_from_column, dictionary.valid_to_column}
+            business_key = [
+                field.name
+                for field in target_schema.fields
+                if field.field_id in set(target_schema.identifier_field_ids or []) and field.name not in validity
+            ]
+            if not business_key:
+                business_key = [field.name for field in dictionary.fields if field.primary_key]
+            visible = {
+                "author": author,
+                "comment": comment or f"rollback to {snapshot_id}",
+                "dict.operation": "rollback",
+                "dict.visible": "true",
+                "target_snapshot_id": str(snapshot_id),
+            }
+            def commit() -> None:
+                with table.transaction() as txn:
+                    try:
+                        with txn.update_schema(allow_incompatible_changes=True) as update:
+                            self._align_schema(update, table.schema(), target_schema)
+                        txn.set_properties({"dict.business-key": json.dumps(business_key)})
+                    except CommitFailedException:
+                        raise
+                    except Exception as exc:
+                        if _is_access_denied(exc):
+                            raise
+                        broken = (
+                            "Transport not open" in str(exc)
+                            or exc.__class__.__name__ == "TTransportException"
+                            or (isinstance(exc, AttributeError) and ("recv" in str(exc) or "settimeout" in str(exc)))
+                        )
+                        if broken:
+                            raise
+                        raise ConflictError("Схему целевого снимка нельзя восстановить") from exc
+                    txn.delete(AlwaysTrue(), snapshot_properties={"dict.service": "true"})
+                    txn.append(self._arrow_schema(target_schema, restored), snapshot_properties=visible)
+
+            self._write(commit)
+            table = self._load(name)
+            current = table.current_snapshot()
+            if current is None:
+                raise ConflictError("Откат не создал снимок")
+            summary = _summary_map(current)
+            return SnapshotInfo(
+                snapshot_id=current.snapshot_id,
+                parent_id=current.parent_snapshot_id,
+                timestamp=datetime.fromtimestamp(current.timestamp_ms / 1000, tz=UTC),
+                operation=str(summary.get("dict.operation") or summary.get("operation") or "rollback"),
+                author=str(summary.get("author") or author),
+                comment=str(summary.get("comment") or comment),
+                summary=summary,
+                is_current=True,
             )
-            return self.list_snapshots(name)[0]

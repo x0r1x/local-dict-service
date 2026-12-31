@@ -378,10 +378,14 @@ class DictionaryService:
         errors: list[dict[str, Any]] = []
         accepted: list[dict[str, Any]] = []
         working = list(existing)
+        seen_file_keys: set[tuple[Any, ...]] = set()
         for index, raw in enumerate(rows, start=1):
             try:
                 record = validate_record(self._business_view(dictionary), raw)
                 key = record_key(dictionary, record)
+                if dictionary.historized and key in seen_file_keys:
+                    raise ValidationError("Файл содержит повторяющийся первичный ключ", details={"row": index})
+                seen_file_keys.add(key)
                 existing_same = next((row for row in working if record_key(dictionary, row) == key), None)
                 if existing_same is not None and dictionary.historized:
                     assert_unique(dictionary, working, record, ignore_key=key)

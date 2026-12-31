@@ -483,12 +483,17 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     )
     assert diff.status_code == 200, diff.text
     payload = diff.json()
-    assert payload["added"] == []
     assert payload["removed"] == []
-    assert len(payload["changed"]) == 1
-    assert payload["changed"][0]["key"] == {"sku": "A-1"}
-    assert payload["changed"][0]["after"]["qty"] == 9
-    assert payload["changed"][0]["after"]["active"] is False
+    added_alpha = next(row for row in payload["added"] if row["sku"] == "A-1")
+    closed_alpha = next(item for item in payload["changed"] if item["before"]["sku"] == "A-1")
+    assert added_alpha["qty"] == 9
+    assert added_alpha["active"] is False
+    assert closed_alpha["before"]["qty"] == 2
+    assert closed_alpha["after"]["qty"] == 2
+    assert closed_alpha["before"]["valid_from_dttm"] == closed_alpha["after"]["valid_from_dttm"]
+    assert added_alpha["valid_from_dttm"] != closed_alpha["after"]["valid_from_dttm"]
+    assert closed_alpha["after"]["is_current"] is False
+    assert closed_alpha["key"]["sku"] == "A-1"
 
     before = len(admin.snapshots(DICT))
     response = admin.request(

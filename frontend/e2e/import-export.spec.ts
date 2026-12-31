@@ -307,7 +307,7 @@ test("загрузка без проверки показывает строки
   await expect(page.getByText("Импорт содержит ошибки")).toHaveCount(0);
 });
 
-test("хелпер commit читает errors.errors и details.errors", async ({
+test("хелпер commit читает details.errors и не читает errors.errors", async ({
   page,
 }) => {
   await login(page, "admin", "admin");
@@ -330,7 +330,8 @@ test("хелпер commit читает errors.errors и details.errors", async (
     });
   });
   await page.getByTestId("import-commit").click();
-  await expectCommitRowErrors(page);
+  await expect(page.getByTestId("import-error")).toBeVisible();
+  await expect(page.getByText("Строка 1: плохо")).toHaveCount(0);
   await page.unroute("**/import/commit");
 
   await page.route("**/import/commit", async (route) => {

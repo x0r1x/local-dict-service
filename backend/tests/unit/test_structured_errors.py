@@ -158,13 +158,16 @@ def test_import_validate_success_body_stays_import_validation_out() -> None:
     assert "details" in payload["errors"][0]
 
 
-def test_frontend_error_parsing_and_matrix_stay_untouched() -> None:
+def test_frontend_error_parsing_reads_structured_contract() -> None:
     record_errors = (REPO / "frontend/src/features/records/recordErrors.ts").read_text()
     client_ts = (REPO / "frontend/src/shared/api/client.ts").read_text()
     matrix = (REPO / "docs/ui-test-matrix.md").read_text()
-    assert "const REQUIRED = /^Поле (\\S+) обязательно$/;" in record_errors
-    assert "const TYPED = /^Поле (\\S+):/;" in record_errors
-    assert "body.errors.errors" in client_ts
+    api_error = (REPO / "frontend/src/shared/api/apiError.ts").read_text()
+    assert "const REQUIRED = /^Поле (\\S+) обязательно$/;" not in record_errors
+    assert "const TYPED = /^Поле (\\S+):/;" not in record_errors
+    assert "body.errors.errors" not in client_ts
+    assert "details.errors" in client_ts
+    assert "ApiFieldError[] | null" in api_error
     assert "Ошибка backend" in matrix
 
 

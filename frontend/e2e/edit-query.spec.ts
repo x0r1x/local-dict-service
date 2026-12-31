@@ -56,10 +56,16 @@ test("правка записи: успех, типы, обязательнос�
   await page.getByTestId("field-qty").fill("abc");
   await page.getByTestId("record-save").click();
   await expect(page.getByTestId("record-error-summary")).toContainText(
-    "некорректное значение",
+    "целое число",
+  );
+  await expect(page.getByTestId("record-error-summary")).not.toContainText(
+    "FieldType",
   );
   await expect(page.getByTestId("field-qty-error")).toContainText(
-    "некорректное значение",
+    "целое число",
+  );
+  await expect(page.getByTestId("field-qty-error")).not.toContainText(
+    "FieldType",
   );
 
   await page.getByTestId("field-qty").fill("2");

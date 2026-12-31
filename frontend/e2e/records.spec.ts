@@ -1,16 +1,101 @@
-import { expect, test } from "./fixtures";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "./fixtures";
 import {
   chooseOption,
+  chooseTheme,
   clickRowAction,
   closeRecordPanel,
   confirmRecordDelete,
   createDictionary,
   login,
+  openCatalog,
   openCreatePanel,
   openDictionary,
   uniqueName,
+  waitForSettledUi,
   writeTemp,
 } from "./helpers";
+
+async function expectNoCriticalAxe(page: Page) {
+  await waitForSettledUi(page);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa"])
+    .analyze();
+  const serious = results.violations.filter((item) =>
+    ["critical", "serious"].includes(item.impact || ""),
+  );
+  expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);
+}
+
+async function fulfillServerError(page: Page, name: string, status: 500 | 502) {
+  await page.route(
+    `**/api/v1/dictionaries/${name}/records?**`,
+    async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status,
+        contentType: "application/problem+json",
+        body: JSON.stringify({
+          detail: "Internal Server Error",
+          title: "Internal Server Error",
+        }),
+      });
+    },
+  );
+}
+
+async function delayRecordList(page: Page, name: string, ms: number) {
+  await page.route(
+    `**/api/v1/dictionaries/${name}/records?**`,
+    async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      await route.continue();
+    },
+  );
+}
+
+async function expectLoadingChrome(page: Page) {
+  const loading = page.getByTestId("records-loading");
+  await expect(loading).toBeVisible();
+  await expect(loading).toHaveText("Загрузка…");
+  await expect(loading).toHaveAttribute("role", "status");
+  await expect(page.getByTestId("records-table")).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  await expect(page.getByText("0 записей")).toHaveCount(0);
+  await expect(page.getByTestId("records-empty")).toHaveCount(0);
+  await expect(page.getByText("В справочнике пока нет записей.")).toHaveCount(
+    0,
+  );
+  const nested = await loading.evaluate((node) => {
+    const table = document.querySelector('[data-testid="records-table"]');
+    return Boolean(table && (table.contains(node) || node.contains(table)));
+  });
+  expect(nested).toBe(false);
+}
+
+async function expectSettledTable(page: Page) {
+  await expect(page.getByTestId("records-loading")).toHaveCount(0);
+  await expect(page.getByTestId("records-table")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+}
+
+async function openCountriesFromCatalog(page: Page) {
+  await openDictionary(page, "currencies");
+  await openCatalog(page);
+  await page.getByTestId("dict-link-countries").click();
+  await expect(page.getByTestId("records-table")).toBeVisible();
+}
 
 test("поиск, фильтр, сортировка и пустой результат", async ({ page }) => {
   await login(page, "admin", "admin");
@@ -142,7 +227,16 @@ test("создание записи проверяет обязательнос�
   await page.getByTestId("field-released").fill("2024-06-10");
   await page.getByTestId("record-insert").click();
   await expect(page.getByTestId("record-error-summary")).toContainText(
-    "некорректное значение",
+    "целое число",
+  );
+  await expect(page.getByTestId("record-error-summary")).not.toContainText(
+    "FieldType",
+  );
+  await expect(page.getByTestId("field-qty-error")).toContainText(
+    "целое число",
+  );
+  await expect(page.getByTestId("field-qty-error")).not.toContainText(
+    "FieldType",
   );
 
   await page.getByTestId("field-qty").fill("3");
@@ -323,4 +417,195 @@ test("устаревший ETag показывает ошибку 412", async ({
   await expect(second.getByTestId("records-table")).toContainText("E-1");
   await first.close();
   await second.close();
+});
+
+test("ошибка abc в целом поле без FieldType", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_typeerr");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("A-1");
+  await page.getByTestId("field-name").fill("Альфа");
+  await page.getByTestId("field-qty").fill("abc");
+  await page.getByTestId("field-active").fill("да");
+  await page.getByTestId("field-released").fill("10.06.2024");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("record-error-summary")).toContainText(
+    "целое число",
+  );
+  await expect(page.getByTestId("field-qty-error")).toContainText(
+    "целое число",
+  );
+  await expect(page.locator("body")).not.toContainText("FieldType.");
+  await expect(page.getByTestId("record-panel")).not.toContainText("FieldType");
+
+  await page.getByTestId("field-qty").fill("3");
+  await page.getByTestId("field-active").fill("maybe");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("record-error-summary")).toContainText(
+    "да или нет",
+  );
+  await expect(page.getByTestId("field-active-error")).toContainText(
+    "да или нет",
+  );
+  await expect(page.locator("body")).not.toContainText("FieldType.");
+});
+
+test("ответ 500 показывает русский текст и Повторить", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "currencies");
+  await fulfillServerError(page, "countries", 500);
+  await openCountriesFromCatalog(page);
+  await expect(page.getByTestId("records-error")).toContainText(
+    "Сервис временно недоступен. Повторите попытку.",
+  );
+  await expect(page.locator("body")).not.toContainText("Internal Server Error");
+  await expect(page.getByTestId("records-retry")).toBeVisible();
+  await expect(page.getByTestId("records-retry")).toHaveText("Повторить");
+  await expectSettledTable(page);
+
+  await page.unroute("**/api/v1/dictionaries/countries/records?**");
+  await page.getByTestId("records-retry").click();
+  await expect(page.getByTestId("records-table")).toContainText("Россия");
+  await expect(page.getByTestId("records-error")).toHaveCount(0);
+  await expectSettledTable(page);
+});
+
+test("загрузка списка без нуля записей, со status и aria-busy", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "currencies");
+  await delayRecordList(page, "countries", 2000);
+  await openCountriesFromCatalog(page);
+  await expectLoadingChrome(page);
+  await expect(page.getByTestId("records-table")).toContainText("Россия");
+  await expectSettledTable(page);
+  await expect(page.getByTestId("page-status")).toContainText("5 записей");
+});
+
+test("пустой справочник во время загрузки не показывает пустое состояние", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_loadempty");
+  await createDictionary(page, { name, historized: false });
+  await expect(page.getByTestId("records-empty")).toBeVisible();
+  await delayRecordList(page, name, 2000);
+  await openDictionary(page, "countries");
+  await openCatalog(page);
+  await page.getByTestId(`dict-link-${name}`).click();
+  await expectLoadingChrome(page);
+  await expect(page.getByTestId("records-empty")).toBeVisible();
+  await expect(page.getByTestId("page-status")).toContainText("0 записей");
+  await expectSettledTable(page);
+});
+
+test("ответ 502 ведёт себя как 500", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "currencies");
+  await fulfillServerError(page, "countries", 502);
+  await openCountriesFromCatalog(page);
+  await expect(page.getByTestId("records-error")).toContainText(
+    "Сервис временно недоступен. Повторите попытку.",
+  );
+  await expect(page.locator("body")).not.toContainText("Internal Server Error");
+  await expect(page.getByTestId("records-retry")).toBeVisible();
+  await expectSettledTable(page);
+});
+
+test("обрыв сети сохраняет свой текст и даёт Повторить", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "currencies");
+  await page.route("**/api/v1/dictionaries/countries/records?**", (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    return route.abort();
+  });
+  await openCountriesFromCatalog(page);
+  await expect(page.getByTestId("records-error")).toContainText(
+    "Сервис недоступен. Повторите попытку позже.",
+  );
+  await expect(page.getByTestId("records-error")).not.toContainText(
+    "Сервис временно недоступен",
+  );
+  await expect(page.getByTestId("records-retry")).toBeVisible();
+  await expectSettledTable(page);
+
+  await page.unroute("**/api/v1/dictionaries/countries/records?**");
+  await page.getByTestId("records-retry").click();
+  await expect(page.getByTestId("records-table")).toContainText("Россия");
+  await expect(page.getByTestId("records-error")).toHaveCount(0);
+});
+
+test("неверная дата среза снимает индикатор загрузки", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "products");
+  await expect(page.getByTestId("records-table")).toContainText("Ставка 4");
+  await chooseOption(page, "as-of-mode", "datetime");
+  await page.getByTestId("as-of-dttm").fill("not-a-date");
+  await expect(page.getByTestId("records-loading")).toHaveCount(0);
+  await expect(page.getByTestId("records-table")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  await expect(page.getByTestId("records-table")).toContainText("Ставка 4");
+});
+
+test("на экране нет Internal Server Error и FieldType", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "currencies");
+  await fulfillServerError(page, "countries", 500);
+  await openCountriesFromCatalog(page);
+  await expect(page.getByTestId("records-error")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("Internal Server Error");
+  await expect(page.locator("body")).not.toContainText("FieldType.");
+  await page.unroute("**/api/v1/dictionaries/countries/records?**");
+});
+
+test("ошибка 500 и загрузка проходят axe в обеих темах на 1440 и 390", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "currencies");
+  await fulfillServerError(page, "countries", 500);
+  await openCountriesFromCatalog(page);
+  await expect(page.getByTestId("records-retry")).toBeVisible();
+  for (const theme of ["ops", "dark"] as const) {
+    await chooseTheme(page, theme);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByTestId("records-retry")).toBeVisible();
+    await expectNoCriticalAxe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId("records-retry")).toBeVisible();
+    await expect(page.getByTestId("records-error")).toBeVisible();
+    await expectNoCriticalAxe(page);
+  }
+});
+
+test("на 390 Повторить и Загрузка видны и нажимаются", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  await openDictionary(page, "currencies");
+  await delayRecordList(page, "countries", 2000);
+  await openCountriesFromCatalog(page);
+  const loading = page.getByTestId("records-loading");
+  await expect(loading).toBeVisible();
+  const loadingBox = await loading.boundingBox();
+  expect(loadingBox).not.toBeNull();
+  expect(loadingBox!.x + loadingBox!.width).toBeLessThanOrEqual(390);
+  await expect(page.getByTestId("records-table")).toContainText("Россия");
+  await page.unroute("**/api/v1/dictionaries/countries/records?**");
+
+  await fulfillServerError(page, "countries", 500);
+  await page.getByTestId("apply-filters").click();
+  const retry = page.getByTestId("records-retry");
+  await expect(retry).toBeVisible();
+  const retryBox = await retry.boundingBox();
+  expect(retryBox).not.toBeNull();
+  expect(retryBox!.width).toBeGreaterThanOrEqual(24);
+  expect(retryBox!.height).toBeGreaterThanOrEqual(24);
+  expect(retryBox!.x + retryBox!.width).toBeLessThanOrEqual(390);
+  await page.unroute("**/api/v1/dictionaries/countries/records?**");
+  await retry.click();
+  await expect(page.getByTestId("records-table")).toContainText("Россия");
 });

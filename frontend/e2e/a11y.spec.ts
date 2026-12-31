@@ -3,8 +3,11 @@ import { expect, test, type Page } from "./fixtures";
 import {
   chooseTheme,
   clickRowAction,
+  createDictionary,
   login,
+  openCreatePanel,
   openDictionary,
+  uniqueName,
   waitForSettledUi,
 } from "./helpers";
 
@@ -183,6 +186,37 @@ test("панель версий проходит axe в обеих темах н
     await expectNoCriticalAxe(page);
     await chooseTheme(page, "ops");
     await page.keyboard.press("Escape");
+  }
+});
+
+test("плашка снимка проходит axe в обеих темах на 1440 и 390", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_snapaxe");
+  await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("S-1");
+  await page.getByTestId("field-name").fill("Снимок");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("S-1");
+  await page.getByTestId("tab-history").click();
+  await page.getByTestId("snapshot-open").first().click();
+  await expect(page.getByTestId("records-table")).toBeVisible();
+  for (const theme of ["ops", "dark"] as const) {
+    await chooseTheme(page, theme);
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await expect(page.getByTestId("snapshot-banner")).toBeVisible();
+      await expect(page.getByTestId("snapshot-banner")).toHaveAttribute(
+        "role",
+        "status",
+      );
+      await expectNoCriticalAxe(page);
+    }
   }
 });
 

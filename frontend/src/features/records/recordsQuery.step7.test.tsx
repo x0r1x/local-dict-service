@@ -1,0 +1,441 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactElement, ReactNode } from "react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { RecordsPanel } from "@/features/records/RecordsPanel";
+import { api } from "@/shared/api/client";
+import type { Dictionary, Me } from "@/shared/api/types";
+import { getToken } from "@/shared/auth/session";
+
+vi.mock("@/shared/auth/session", () => ({
+  getToken: vi.fn(async () => "unit-token"),
+  getBusinessTimezone: () => "Europe/Moscow",
+}));
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+const STALE_MESSAGE =
+  "Данные устарели: справочник уже изменён. Обновите страницу и повторите действие.";
+
+const dictionary: Dictionary = {
+  name: "countries",
+  schema: "dicts",
+  qualified_name: "dicts.countries",
+  title: "Страны",
+  description: "",
+  fields: [
+    {
+      name: "code",
+      type: "string",
+      required: true,
+      primary_key: true,
+      unique: true,
+      description: "Код",
+      system: false,
+    },
+    {
+      name: "name",
+      type: "string",
+      required: true,
+      primary_key: false,
+      unique: false,
+      description: "Название",
+      system: false,
+    },
+  ],
+  current_snapshot_id: "1",
+  record_count: 11,
+  historized: false,
+  valid_from_column: "valid_from_dttm",
+  valid_to_column: "valid_to_dttm",
+};
+
+const me: Me = {
+  username: "admin",
+  role: "admin",
+  permissions: ["dict.write_records", "dict.read"],
+};
+
+type FetchCall = {
+  url: string;
+  method: string;
+  headers: Headers;
+};
+
+function jsonResponse(
+  body: unknown,
+  init: { status?: number; etag?: string } = {},
+) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (init.etag) headers.set("ETag", init.etag);
+  return new Response(JSON.stringify(body), {
+    status: init.status ?? 200,
+    headers,
+  });
+}
+
+function recordPage(page: number, code: string) {
+  return {
+    items: [{ code, name: `Имя ${code}` }],
+    total: 11,
+    page,
+    page_size: 10,
+  };
+}
+
+async function renderRecords(ui: ReactElement) {
+  let wrapper: ((props: { children: ReactNode }) => ReactElement) | undefined;
+  try {
+    const querySpecifier = "@tanstack/react-query";
+    const query = (await import(/* @vite-ignore */ querySpecifier)) as {
+      QueryClient: new (options: unknown) => unknown;
+      QueryClientProvider: (props: {
+        client: unknown;
+        children: ReactNode;
+      }) => ReactElement;
+    };
+    const client = new query.QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    wrapper = ({ children }) => (
+      <query.QueryClientProvider client={client}>
+        {children}
+      </query.QueryClientProvider>
+    );
+  } catch {
+    wrapper = undefined;
+  }
+  return render(ui, wrapper ? { wrapper } : undefined);
+}
+
+beforeAll(() => {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }),
+  });
+  class ResizeObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  HTMLElement.prototype.hasPointerCapture = () => false;
+  HTMLElement.prototype.scrollIntoView = () => undefined;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(getToken).mockReset();
+  vi.mocked(getToken).mockResolvedValue("unit-token");
+});
+
+describe("шаг 7: записи, placeholder и ETag", () => {
+  it("не очищает предыдущие строки при смене страницы, пока идёт запрос", async () => {
+    let releasePage2: (() => void) | undefined;
+    const page2Gate = new Promise<void>((resolve) => {
+      releasePage2 = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: '"1"' });
+        }
+        if (url.includes("/records?")) {
+          const page = new URL(url, "http://localhost").searchParams.get(
+            "page",
+          );
+          if (page === "2") {
+            await page2Gate;
+            return jsonResponse(recordPage(2, "P2"));
+          }
+          return jsonResponse(recordPage(1, "P1"));
+        }
+        return jsonResponse({ detail: `unexpected ${url}` }, { status: 500 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel dictionary={dictionary} me={me} snapshotId={null} />,
+    );
+    expect(await screen.findByText("P1")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("page-next"));
+    expect(screen.getByTestId("records-table")).toHaveTextContent("P1");
+    expect(screen.queryByTestId("records-loading")).not.toBeInTheDocument();
+
+    releasePage2?.();
+    expect(await screen.findByText("P2")).toBeInTheDocument();
+  });
+
+  it("шлёт If-Match, зафиксированный при открытии панели, даже если справочник перечитан", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = new Headers(init?.headers);
+        calls.push({ url, method, headers });
+
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse(recordPage(1, "P1"));
+        }
+        if (
+          method === "POST" &&
+          url === "/api/v1/dictionaries/countries/records"
+        ) {
+          return jsonResponse(
+            { code: "N1", name: "Новая" },
+            { etag: '"etag-saved"' },
+          );
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel
+        dictionary={dictionary}
+        me={me}
+        snapshotId={null}
+        createRequest={1}
+      />,
+    );
+    expect(await screen.findByTestId("record-panel")).toBeInTheDocument();
+
+    dictionaryEtag = '"etag-later"';
+    await api.getDictionary("countries");
+
+    await user.type(screen.getByTestId("field-code"), "N1");
+    await user.type(screen.getByTestId("field-name"), "Новая");
+    await user.click(screen.getByTestId("record-insert"));
+
+    await waitFor(() => {
+      const post = calls.find(
+        (call) =>
+          call.method === "POST" &&
+          call.url === "/api/v1/dictionaries/countries/records",
+      );
+      expect(post, "создание записи").toBeTruthy();
+      expect(post?.headers.get("If-Match")).toBe('"etag-open"');
+    });
+  });
+
+  it("после 412 перечитывает справочник, показывает текст про устаревшие данные и повтор проходит", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+    let recordPosts = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = new Headers(init?.headers);
+        calls.push({ url, method, headers });
+
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse({
+            items: recordPosts > 1 ? [{ code: "N1", name: "Новая" }] : [],
+            total: recordPosts > 1 ? 1 : 0,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (
+          method === "POST" &&
+          url === "/api/v1/dictionaries/countries/records"
+        ) {
+          recordPosts += 1;
+          const match = headers.get("If-Match");
+          if (match !== dictionaryEtag) {
+            return jsonResponse({ detail: STALE_MESSAGE }, { status: 412 });
+          }
+          return jsonResponse(
+            { code: "N1", name: "Новая" },
+            { etag: '"etag-saved"' },
+          );
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel
+        dictionary={{ ...dictionary, record_count: 0 }}
+        me={me}
+        snapshotId={null}
+        createRequest={1}
+      />,
+    );
+    expect(await screen.findByTestId("record-panel")).toBeInTheDocument();
+
+    dictionaryEtag = '"etag-later"';
+    await api.getDictionary("countries");
+
+    await user.type(screen.getByTestId("field-code"), "N1");
+    await user.type(screen.getByTestId("field-name"), "Новая");
+    await user.click(screen.getByTestId("record-insert"));
+
+    expect(await screen.findByTestId("record-error-summary")).toHaveTextContent(
+      STALE_MESSAGE,
+    );
+    expect(
+      calls.filter(
+        (call) =>
+          call.method === "GET" &&
+          call.url === "/api/v1/dictionaries/countries",
+      ).length,
+    ).toBeGreaterThan(1);
+
+    await user.click(screen.getByTestId("record-insert"));
+    await waitFor(() => {
+      expect(recordPosts).toBeGreaterThan(1);
+    });
+    const retry = calls.filter(
+      (call) =>
+        call.method === "POST" &&
+        call.url === "/api/v1/dictionaries/countries/records",
+    );
+    expect(retry.at(-1)?.headers.get("If-Match")).toBe('"etag-later"');
+  });
+
+  it("удаляет выбранные записи с ETag, зафиксированным при открытии подтверждения", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ url, method, headers: new Headers(init?.headers) });
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse(recordPage(1, "P1"));
+        }
+        if (
+          method === "DELETE" &&
+          url === "/api/v1/dictionaries/countries/records"
+        ) {
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel dictionary={dictionary} me={me} snapshotId={null} />,
+    );
+    expect(await screen.findByText("P1")).toBeInTheDocument();
+    await user.click(screen.getByTestId("select-all-records"));
+    await user.click(screen.getByTestId("bulk-delete"));
+    expect(await screen.findByTestId("confirm-accept")).toBeInTheDocument();
+
+    dictionaryEtag = '"etag-later"';
+    await api.getDictionary("countries");
+    await user.click(screen.getByTestId("confirm-accept"));
+
+    await waitFor(() => {
+      const del = calls.find(
+        (call) =>
+          call.method === "DELETE" &&
+          call.url === "/api/v1/dictionaries/countries/records",
+      );
+      expect(del, "массовое удаление").toBeTruthy();
+      expect(del?.headers.get("If-Match")).toBe('"etag-open"');
+    });
+  });
+
+  it("не показывает неподтверждённую запись как сохранённую до ответа сервера", async () => {
+    let releaseSave: (() => void) | undefined;
+    const saveGate = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(
+            { ...dictionary, record_count: 0 },
+            { etag: '"1"' },
+          );
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse({ items: [], total: 0, page: 1, page_size: 10 });
+        }
+        if (
+          method === "POST" &&
+          url === "/api/v1/dictionaries/countries/records"
+        ) {
+          await saveGate;
+          return jsonResponse({ code: "N1", name: "Новая" });
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel
+        dictionary={{ ...dictionary, record_count: 0 }}
+        me={me}
+        snapshotId={null}
+        createRequest={1}
+      />,
+    );
+    expect(await screen.findByTestId("record-panel")).toBeInTheDocument();
+    await user.type(screen.getByTestId("field-code"), "N1");
+    await user.type(screen.getByTestId("field-name"), "Новая");
+    await user.click(screen.getByTestId("record-insert"));
+
+    expect(screen.queryByTestId("records-table")).not.toHaveTextContent("N1");
+    releaseSave?.();
+  });
+});

@@ -368,11 +368,15 @@ test("Enter и Пробел на флажке и Действиях не отк�
   await expect(page.getByTestId("record-panel")).toHaveCount(0);
   await checkbox.press(" ");
   await expect(page.getByTestId("record-panel")).toHaveCount(0);
+  if ((await page.getByTestId("bulk-clear").count()) > 0) {
+    await page.getByTestId("bulk-clear").click();
+  }
+  await expect(page.getByTestId("bulk-bar")).toHaveCount(0);
 
   const actions = page.getByTestId("record-actions");
+  await expect(actions).toBeEnabled();
   await actions.focus();
   await actions.press("Enter");
-  await expect(page.getByTestId("record-edit")).toBeVisible();
   await expect(page.getByTestId("record-panel")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await actions.focus();

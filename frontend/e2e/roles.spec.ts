@@ -67,8 +67,9 @@ test("viewer видит отключённые действия записи", a
   await expect(page.getByTestId("record-panel")).toContainText(
     "Просмотр записи. Изменение недоступно.",
   );
-  await expect(page.getByTestId("field-code")).toBeDisabled();
-  await expect(page.getByTestId("field-name")).toBeDisabled();
+  await expect(page.getByTestId("field-sku")).toBeDisabled();
+  await expect(page.getByTestId("field-title")).toBeDisabled();
+  await expect(page.getByTestId("field-price")).toBeDisabled();
   await expect(page.getByTestId("record-save")).toHaveCount(0);
   await page.getByTestId("record-cancel").click();
   await expect(page.getByTestId("record-panel")).toHaveCount(0);

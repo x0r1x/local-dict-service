@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/shared/api/client";
+import { getToken } from "@/shared/auth/session";
 
 vi.mock("@/shared/auth/session", () => ({
   getToken: vi.fn(async () => "unit-token"),
 }));
 
 const NETWORK_MESSAGE = "Сервис недоступен. Повторите попытку позже.";
+const SESSION_MESSAGE = "Сессия истекла. Войдите снова.";
 const STALE_MESSAGE =
   "Данные устарели: справочник уже изменён. Обновите страницу и повторите действие.";
 
@@ -33,7 +35,8 @@ function csvFile() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  vi.mocked(getToken).mockReset();
+  vi.mocked(getToken).mockResolvedValue("unit-token");
 });
 
 describe("клиент шага 3: сеть и ETag импорта", () => {
@@ -68,6 +71,19 @@ describe("клиент шага 3: сеть и ETag импорта", () => {
     await expect(api.exportRecords("countries", "csv")).rejects.toThrow(
       NETWORK_MESSAGE,
     );
+  });
+
+  it("не подменяет ошибку сессии сетевым текстом на экспорте", async () => {
+    vi.mocked(getToken).mockRejectedValue(new Error(SESSION_MESSAGE));
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.exportRecords("countries", "csv")).rejects.toThrow(
+      SESSION_MESSAGE,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("после 412 на import/commit перечитывает справочник и обновляет ETag", async () => {

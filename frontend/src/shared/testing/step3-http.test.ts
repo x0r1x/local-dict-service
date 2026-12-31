@@ -96,7 +96,7 @@ describe("шаг 3: единый HTTP-клиент и ошибки", () => {
     expect(
       existsSync(path.join(frontendRoot, "src/shared/ui/combobox.tsx")),
     ).toBe(true);
-    const client = readFrontend("src/shared/api/client.ts");
-    expect(client).toContain("Сервис недоступен. Повторите попытку позже.");
+    const http = readFrontend("src/shared/api/http.ts");
+    expect(http).toContain("Сервис недоступен. Повторите попытку позже.");
   });
 });

@@ -86,6 +86,7 @@ describe("шаг 1: инструменты и бюджет бандла", () => 
     expect(config).toContain('environment: "jsdom"');
     expect(config).toContain("src/shared/testing/setup.ts");
     expect(config).toMatch(/["']@["']\s*:/);
+    expect(config).toContain("fileParallelism: false");
     expect(
       existsSync(path.join(frontendRoot, "src/shared/testing/setup.ts")),
     ).toBe(true);

@@ -119,6 +119,40 @@ test("каркас проходит axe в обеих темах и на узк�
   await expect(page.getByTestId("catalog-menu")).toBeVisible();
 });
 
+test("конфиг с ok false не открывает Keycloak и не показывает оболочку", async ({
+  page,
+}) => {
+  const leaked: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.url().includes("127.0.0.1:1") ||
+      request.url().includes("hacked")
+    ) {
+      leaked.push(request.url());
+    }
+  });
+  await page.route("**/api/v1/config", async (route) => {
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        keycloak_url: "http://127.0.0.1:1",
+        realm: "hacked",
+        client_id: "hacked",
+        business_timezone: "UTC",
+        environment: "hacked",
+        version: "0",
+        build: "0",
+      }),
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("auth-error")).toBeVisible();
+  await expect(page.locator("#username")).toHaveCount(0);
+  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  expect(leaked).toEqual([]);
+});
+
 test("конфиг без полей каркаса не показывает пустую метку стенда", async ({
   page,
 }) => {

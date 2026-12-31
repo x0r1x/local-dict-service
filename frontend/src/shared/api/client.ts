@@ -1,4 +1,6 @@
-import { getToken } from "@/shared/auth/session";
+import { ApiError } from "@/shared/api/apiError";
+import { currentEtag, rememberEtag } from "@/shared/api/etag";
+import { http } from "@/shared/api/http";
 import type {
   Dictionary,
   DiffResult,
@@ -8,8 +10,6 @@ import type {
   RecordPage,
   Snapshot,
 } from "@/shared/api/types";
-
-const etags = new Map<string, string>();
 
 export function importCommitErrors(
   payload: unknown,
@@ -28,36 +28,64 @@ export function importCommitErrors(
   return null;
 }
 
-async function readError(response: Response, fallback: string): Promise<Error> {
-  if (response.status >= 500) {
-    return new Error("Сервис временно недоступен. Повторите попытку.");
-  }
-  const payload = await response.json().catch(() => ({ detail: fallback }));
-  return new Error(payload.detail || payload.message || fallback);
+function asRecord(payload: unknown): Record<string, unknown> | null {
+  if (!payload || typeof payload !== "object") return null;
+  return payload as Record<string, unknown>;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = await getToken();
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${token}`);
-  let response: Response;
-  try {
-    response = await fetch(path, { ...init, headers });
-  } catch {
-    throw new Error("Сервис недоступен. Повторите попытку позже.");
+async function readError(
+  response: Response,
+  fallback: string,
+): Promise<ApiError> {
+  if (response.status >= 500) {
+    return new ApiError({
+      status: response.status,
+      code: null,
+      detail: "Сервис временно недоступен. Повторите попытку.",
+      errors: null,
+    });
   }
+  const payload = asRecord(
+    await response.json().catch(() => ({ detail: fallback })),
+  );
+  const detail =
+    (typeof payload?.detail === "string" && payload.detail) ||
+    (typeof payload?.message === "string" && payload.message) ||
+    fallback;
+  return new ApiError({
+    status: response.status,
+    code: typeof payload?.code === "string" ? payload.code : null,
+    detail,
+    errors: payload && "errors" in payload ? payload.errors : null,
+  });
+}
+
+function rememberDictionaryEtag(path: string, response: Response) {
   const etag = response.headers.get("ETag");
   const dictionaryMatch = path.match(/^\/api\/v1\/dictionaries\/([^/?]+)/);
   if (etag && dictionaryMatch) {
-    etags.set(decodeURIComponent(dictionaryMatch[1]), etag);
+    rememberEtag(decodeURIComponent(dictionaryMatch[1]), etag);
   }
+  return dictionaryMatch;
+}
+
+async function refreshDictionaryOnConflict(
+  status: number,
+  dictionaryMatch: RegExpMatchArray | null,
+) {
+  if (status === 412 && dictionaryMatch) {
+    const name = decodeURIComponent(dictionaryMatch[1]);
+    await request<Dictionary>(
+      `/api/v1/dictionaries/${encodeURIComponent(name)}`,
+    ).catch(() => undefined);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await http(path, init);
+  const dictionaryMatch = rememberDictionaryEtag(path, response);
   if (!response.ok) {
-    if (response.status === 412 && dictionaryMatch) {
-      const name = decodeURIComponent(dictionaryMatch[1]);
-      await request<Dictionary>(
-        `/api/v1/dictionaries/${encodeURIComponent(name)}`,
-      ).catch(() => undefined);
-    }
+    await refreshDictionaryOnConflict(response.status, dictionaryMatch);
     throw await readError(response, "Ошибка запроса");
   }
   if (response.status === 204) {
@@ -67,10 +95,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 async function matchHeaders(name: string): Promise<Record<string, string>> {
-  if (!etags.has(name)) {
+  if (!currentEtag(name)) {
     await request<Dictionary>(`/api/v1/dictionaries/${name}`);
   }
-  const etag = etags.get(name);
+  const etag = currentEtag(name);
   return etag ? { "If-Match": etag } : {};
 }
 
@@ -197,17 +225,14 @@ export const api = {
     ): Promise<Record<string, unknown>[]>;
   },
   previewImport: async (name: string, file: File) => {
-    const token = await getToken();
     const body = new FormData();
     body.append("file", file);
-    const response = await fetch(
-      `/api/v1/dictionaries/${name}/import/preview`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body,
-      },
-    );
+    const path = `/api/v1/dictionaries/${name}/import/preview`;
+    const response = await http(path, {
+      method: "POST",
+      body,
+    });
+    rememberDictionaryEtag(path, response);
     if (!response.ok)
       throw await readError(response, "Не удалось разобрать файл");
     return (await response.json()) as ImportPreview;
@@ -218,19 +243,16 @@ export const api = {
     mapping: Record<string, string>,
     mode: string,
   ) => {
-    const token = await getToken();
     const body = new FormData();
     body.append("file", file);
     body.append("mapping", JSON.stringify(mapping));
     body.append("mode", mode);
-    const response = await fetch(
-      `/api/v1/dictionaries/${name}/import/validate`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body,
-      },
-    );
+    const path = `/api/v1/dictionaries/${name}/import/validate`;
+    const response = await http(path, {
+      method: "POST",
+      body,
+    });
+    rememberDictionaryEtag(path, response);
     if (!response.ok)
       throw await readError(response, "Ошибка проверки импорта");
     return (await response.json()) as ImportValidation;
@@ -243,22 +265,23 @@ export const api = {
     comment: string,
     effectiveAt?: string,
   ) => {
-    const token = await getToken();
     const body = new FormData();
     body.append("file", file);
     body.append("mapping", JSON.stringify(mapping));
     body.append("mode", mode);
     body.append("comment", comment);
     if (effectiveAt) body.append("effective_at", effectiveAt);
-    const response = await fetch(`/api/v1/dictionaries/${name}/import/commit`, {
+    const path = `/api/v1/dictionaries/${name}/import/commit`;
+    const response = await http(path, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
         ...(await matchHeaders(name)),
       },
       body,
     });
+    const dictionaryMatch = rememberDictionaryEtag(path, response);
     if (!response.ok) {
+      await refreshDictionaryOnConflict(response.status, dictionaryMatch);
       if (response.status >= 500) {
         throw await readError(response, "Импорт отклонён");
       }
@@ -266,14 +289,17 @@ export const api = {
         .json()
         .catch(() => ({ detail: "Импорт отклонён" }));
       const rows = importCommitErrors(payload);
+      const record = asRecord(payload);
       const detail =
-        payload &&
-        typeof payload === "object" &&
-        "detail" in payload &&
-        typeof (payload as { detail?: unknown }).detail === "string"
-          ? (payload as { detail: string }).detail
+        record && typeof record.detail === "string"
+          ? record.detail
           : "Импорт отклонён";
-      const error = new Error(detail) as Error & {
+      const error = new ApiError({
+        status: response.status,
+        code: typeof record?.code === "string" ? record.code : null,
+        detail,
+        errors: record && "errors" in record ? record.errors : null,
+      }) as ApiError & {
         importErrors?: { row: number; message: string }[];
       };
       if (rows) error.importErrors = rows;
@@ -283,15 +309,9 @@ export const api = {
     return (await response.json()) as ImportValidation;
   },
   exportRecords: async (name: string, fmt: "csv" | "xlsx") => {
-    const token = await getToken();
-    let response: Response;
-    try {
-      response = await fetch(`/api/v1/dictionaries/${name}/export?fmt=${fmt}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-    } catch {
-      throw new Error("Сервис недоступен. Повторите попытку позже.");
-    }
+    const path = `/api/v1/dictionaries/${name}/export?fmt=${fmt}`;
+    const response = await http(path);
+    rememberDictionaryEtag(path, response);
     if (!response.ok)
       throw await readError(response, "Не удалось выгрузить файл");
     const blob = await response.blob();

@@ -118,7 +118,6 @@ export function RecordsPanel({
   const [historyKey, setHistoryKey] = useState<Record<string, string> | null>(
     null,
   );
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Record<
     string,
@@ -165,6 +164,8 @@ export function RecordsPanel({
   const recordMatch = useRef<IfMatchContext>({});
   const deleteMatch = useRef<IfMatchContext>({});
   const bulkMatch = useRef<IfMatchContext>({});
+  const [settledPage, setSettledPage] = useState(1);
+  const [heldHistory, setHeldHistory] = useState<unknown>(null);
   const queryClient = useQueryClient();
   const pageSize = 10;
   const saveMutation = useMutation({
@@ -376,7 +377,6 @@ export function RecordsPanel({
     return displayValue(field, value);
   }
   function closeHistory() {
-    setHistoryOpen(false);
     setHistoryKey(null);
     setHistoryMode("version");
   }
@@ -384,9 +384,20 @@ export function RecordsPanel({
     key: Record<string, string>,
     granularity: "version" | "day",
   ) {
+    const sameKey =
+      historyKey !== null &&
+      historyMode === granularity &&
+      JSON.stringify(historyKey) === JSON.stringify(key);
     setHistoryKey(key);
     setHistoryMode(granularity);
-    setHistoryOpen(true);
+    if (sameKey) {
+      void queryClient.refetchQueries({
+        queryKey: queryKeys.recordHistory(
+          dictionary.name,
+          `${granularity}:${Object.values(key).join("/")}`,
+        ),
+      });
+    }
   }
   const historyFields =
     historyMode === "day"
@@ -428,7 +439,8 @@ export function RecordsPanel({
   const recordsQuery = useQuery({
     queryKey: queryKeys.records(dictionary.name, recordsParams),
     queryFn: () => fetchRecords(dictionary.name, recordsParams),
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === dictionary.name ? previousData : undefined,
   });
   const historyQuery = useQuery({
     queryKey: queryKeys.recordHistory(
@@ -437,25 +449,66 @@ export function RecordsPanel({
     ),
     queryFn: () =>
       fetchRecordHistory(dictionary.name, historyKey ?? {}, historyMode),
-    enabled: historyOpen && historyKey !== null,
+    enabled: historyKey !== null,
+    placeholderData: keepPreviousData,
   });
-  const rows = recordsQuery.data?.items ?? [];
-  const total = recordsQuery.data?.total ?? 0;
-  const loading = recordsQuery.isLoading;
+  if (
+    recordsQuery.isSuccess &&
+    !recordsQuery.isPlaceholderData &&
+    settledPage !== page
+  ) {
+    setSettledPage(page);
+  }
+  if (
+    historyQuery.data &&
+    !historyQuery.isPlaceholderData &&
+    heldHistory !== historyQuery.data
+  ) {
+    setHeldHistory(historyQuery.data);
+  }
+  if (!historyKey && heldHistory !== null) {
+    setHeldHistory(null);
+  }
+  const statusPage = recordsQuery.isError ? settledPage : page;
+  const pageData =
+    recordsQuery.data ??
+    (recordsQuery.isError
+      ? queryClient.getQueryData<typeof recordsQuery.data>(
+          queryKeys.records(dictionary.name, {
+            ...recordsParams,
+            page: settledPage,
+          }),
+        )
+      : undefined);
+  const rows = pageData?.items ?? [];
+  const total = pageData?.total ?? 0;
+  const loading =
+    recordsQuery.isFetching &&
+    !recordsQuery.isPlaceholderData &&
+    !recordsQuery.isError;
+  const historyPayload =
+    historyQuery.data ?? (historyQuery.isError ? heldHistory : undefined);
   const history =
     historyMode === "version"
-      ? ((historyQuery.data as Record<string, unknown>[] | undefined) ?? null)
+      ? ((historyPayload as Record<string, unknown>[] | undefined) ?? null)
       : null;
   const dayHistory =
     historyMode === "day"
-      ? ((historyQuery.data as DayEnvelope[] | undefined) ?? null)
+      ? ((historyPayload as DayEnvelope[] | undefined) ?? null)
       : null;
+  const historyOpen =
+    historyKey !== null &&
+    (historyQuery.isSuccess ||
+      heldHistory !== null ||
+      historyQuery.isPlaceholderData);
   const historyError = historyQuery.error?.message ?? "";
   const listError =
     error ||
     recordsQuery.error?.message ||
     dictionaryQuery.error?.message ||
-    "";
+    (historyQuery.isError && !historyOpen
+      ? (historyQuery.error?.message ?? "")
+      : "");
   const filteredEmpty =
     total === 0 && Boolean(appliedSearch || appliedFilterValue);
   function rowKey(row: Record<string, unknown>) {
@@ -489,12 +542,18 @@ export function RecordsPanel({
   }
 
   function applyFilters() {
+    const unchanged =
+      appliedSearch === search &&
+      appliedFilterField === filterField &&
+      appliedFilterValue === filterValue &&
+      page === 1;
     setAppliedSearch(search);
     setAppliedFilterField(filterField);
     setAppliedFilterValue(filterValue);
     setPage(1);
     setSelectedKeys([]);
     setOpenActions(null);
+    if (unchanged) void recordsQuery.refetch();
   }
 
   function goToPage(next: number) {
@@ -1151,7 +1210,7 @@ export function RecordsPanel({
             className="text-sm text-muted-foreground"
             data-testid="page-status"
           >
-            Стр. {page} · {total} записей
+            Стр. {statusPage} · {total} записей
           </span>
           <Button
             variant="secondary"
@@ -1285,6 +1344,7 @@ export function RecordsPanel({
               deleteMatch.current,
             )
             .then(async () => {
+              setSelectedKeys([]);
               await invalidateDictionaryQueries(queryClient, dictionary.name);
             })
             .catch(async (err: Error) => {
@@ -1347,6 +1407,8 @@ export function RecordsPanel({
                   bulkMatch.current,
                   "bulkDelete",
                 );
+                const refreshed = await dictionaryQuery.refetch();
+                bulkMatch.current = { etag: refreshed.data?.etag };
               }
               setSelectedKeys([]);
               await invalidateDictionaryQueries(queryClient, dictionary.name);

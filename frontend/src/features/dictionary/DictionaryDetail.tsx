@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
-import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
 import { fetchDictionary } from "@/entities/dictionary/api";
+import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
 import { fetchSnapshots } from "@/entities/snapshot/api";
 import { api } from "@/shared/api/client";
 import type { IfMatchContext } from "@/shared/api/etag";
@@ -99,7 +99,10 @@ export function DictionaryDetail({
     queryFn: () => fetchSnapshots(dictionary.name),
     enabled: Boolean(travel),
   });
-  const bannerSnapshots = travel ? (bannerQuery.data ?? []) : [];
+  const bannerSnapshots =
+    travel && !bannerQuery.isError && !bannerQuery.isFetching
+      ? (bannerQuery.data ?? [])
+      : [];
 
   useEffect(() => {
     if (travel !== null || !restoreFocus.current) return;
@@ -121,15 +124,24 @@ export function DictionaryDetail({
   }
 
   const schemaMutation = useMutation({
-    mutationFn: () =>
-      api.updateSchema(
+    mutationFn: async () => {
+      const updated = await api.updateSchema(
         dictionary.name,
         {
           fields,
           comment: "изменение схемы",
         },
         schemaMatch.current,
-      ),
+      );
+      if (updated.etag) {
+        queryClient.setQueryData(
+          queryKeys.dictionary(dictionary.name),
+          updated,
+        );
+        schemaMatch.current = { etag: updated.etag };
+      }
+      return updated;
+    },
     onSuccess: async () => {
       await invalidateDictionaryQueries(queryClient, dictionary.name);
       await onChanged();
@@ -168,14 +180,8 @@ export function DictionaryDetail({
     setDeleteName("");
     setDeleteImpact({ status: "loading" });
     void Promise.allSettled([
-      queryClient.fetchQuery({
-        queryKey: queryKeys.dictionary(dictionary.name),
-        queryFn: () => fetchDictionary(dictionary.name),
-      }),
-      queryClient.fetchQuery({
-        queryKey: queryKeys.snapshots(dictionary.name),
-        queryFn: () => fetchSnapshots(dictionary.name),
-      }),
+      fetchDictionary(dictionary.name),
+      fetchSnapshots(dictionary.name),
     ]).then(([dictResult, snapResult]) => {
       if (seq !== deleteSeq.current) return;
       setDeleteImpact({

@@ -145,7 +145,7 @@ export const api = {
       "deleteDictionary",
       ctx,
     ),
-  updateSchema: (
+  updateSchema: async (
     name: string,
     payload: {
       fields: FieldSchema[];
@@ -154,17 +154,26 @@ export const api = {
       comment: string;
     },
     ctx: IfMatchContext = {},
-  ) =>
-    mutate<Dictionary>(
-      `/api/v1/dictionaries/${name}/schema`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+  ) => {
+    const path = `/api/v1/dictionaries/${name}/schema`;
+    const response = await http(path, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        ...ifMatchFor("updateSchema", ctx),
       },
-      "updateSchema",
-      ctx,
-    ),
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      await refreshDictionaryOnConflict(response.status, path);
+      throw await readError(response, "Ошибка запроса");
+    }
+    const dictionary = (await response.json()) as Dictionary;
+    return {
+      ...dictionary,
+      etag: response.headers.get("ETag"),
+    };
+  },
   listRecords: (name: string, params: URLSearchParams) =>
     request<RecordPage>(
       `/api/v1/dictionaries/${name}/records?${params.toString()}`,

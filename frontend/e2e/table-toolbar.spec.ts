@@ -5,10 +5,74 @@ import {
   createDictionary,
   chooseTheme,
   login,
+  openCreatePanel,
   openDictionary,
   uniqueName,
   waitForSettledUi,
 } from "./helpers";
+
+const LONG_VALUE =
+  "Длинное значение колонки для проверки обрезки и закреплённых действий";
+
+async function cellDisplayTitle(cell: import("@playwright/test").Locator) {
+  return cell.evaluate((node) => {
+    const own = node.getAttribute("title");
+    if (own) return own;
+    const inner = node.querySelector("[title]");
+    return inner?.getAttribute("title") ?? "";
+  });
+}
+
+async function cellIsTruncated(cell: import("@playwright/test").Locator) {
+  return cell.evaluate((node) => {
+    const target =
+      (node.querySelector(".truncate") as HTMLElement | null) ||
+      (node.firstElementChild as HTMLElement | null) ||
+      node;
+    return target.scrollWidth > target.clientWidth + 1;
+  });
+}
+
+async function expectNeighborClearOfActions(
+  page: import("@playwright/test").Page,
+) {
+  const overlap = await page.evaluate(() => {
+    const table = document.querySelector('[data-testid="records-table"]');
+    const row = table?.querySelector("tbody tr");
+    const cells = row ? [...row.querySelectorAll("td")] : [];
+    const data = cells[cells.length - 2];
+    const actions = document.querySelector<HTMLElement>(
+      '[data-testid="record-actions"]',
+    );
+    const scroller = table?.closest(
+      '[data-slot="table-container"]',
+    ) as HTMLElement | null;
+    if (!data || !actions || !scroller) {
+      return { ok: false, reason: "missing" };
+    }
+    scroller.scrollLeft = scroller.scrollWidth;
+    const dataBox = data.getBoundingClientRect();
+    const actionBox = actions.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    const visibleLeft = Math.max(dataBox.left, view.left);
+    const visibleRight = Math.min(dataBox.right, view.right);
+    const x = (visibleLeft + visibleRight) / 2;
+    const y = dataBox.top + dataBox.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    const hitsActions = Boolean(
+      hit && (actions === hit || actions.contains(hit)),
+    );
+    return {
+      ok: !hitsActions && dataBox.right <= actionBox.left + 1,
+      hitsActions,
+      dataRight: dataBox.right,
+      actionLeft: actionBox.left,
+      x,
+      y,
+    };
+  });
+  expect(overlap, JSON.stringify(overlap)).toMatchObject({ ok: true });
+}
 
 async function expectNoCriticalAxe(page: import("@playwright/test").Page) {
   await waitForSettledUi(page);
@@ -310,6 +374,103 @@ test("поле без описания и скрытие столбца теку
   await expect(
     page.locator("th", { has: page.getByTestId("sort-code") }),
   ).toHaveAttribute("aria-sort", "ascending");
+});
+
+test("длинное значение обрезается, title полный, колонка не под Действия", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_longcell");
+  await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("L-1");
+  await page.getByTestId("field-name").fill(LONG_VALUE);
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("L-1");
+  const nameCell = page
+    .getByTestId("records-table")
+    .locator("tbody tr")
+    .first()
+    .locator("td")
+    .nth(2);
+  expect(await cellDisplayTitle(nameCell)).toBe(LONG_VALUE);
+  expect(await cellIsTruncated(nameCell)).toBe(true);
+  await expectNeighborClearOfActions(page);
+});
+
+test("короткое значение, пустая ячейка и Действия на 390", async ({ page }) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  const shortCell = page
+    .getByTestId("records-table")
+    .locator("tbody tr")
+    .filter({ hasText: "Россия" })
+    .locator("td")
+    .nth(2);
+  expect(await cellIsTruncated(shortCell)).toBe(false);
+  expect(await cellDisplayTitle(shortCell)).toBe("Россия");
+
+  const dict = uniqueName("ui_emptycell");
+  await createDictionary(page, {
+    name: dict,
+    historized: false,
+    fields: "typed",
+  });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("E-1");
+  await page.getByTestId("field-name").fill("Пусто");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("E-1");
+  const emptyCell = page
+    .getByTestId("records-table")
+    .locator("tbody tr")
+    .first()
+    .locator("td")
+    .nth(3);
+  await expect(emptyCell).toHaveText("");
+  expect(await cellDisplayTitle(emptyCell)).toBe("");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDictionary(page, "countries");
+  const actions = page.getByTestId("record-actions").first();
+  await expect(actions).toBeVisible();
+  const box = await actions.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  await actions.click();
+  await expect(page.getByTestId("record-edit")).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
+test("обрезка без title и перекрытие соседней колонки не проходят", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_truncneg");
+  await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("N-1");
+  await page.getByTestId("field-name").fill(LONG_VALUE);
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("N-1");
+  const nameCell = page
+    .getByTestId("records-table")
+    .locator("tbody tr")
+    .first()
+    .locator("td")
+    .nth(2);
+  expect(await cellDisplayTitle(nameCell)).not.toBe("");
+  expect(await cellDisplayTitle(nameCell)).toBe(LONG_VALUE);
+  await expectNeighborClearOfActions(page);
+
+  for (const theme of ["ops", "dark"] as const) {
+    await chooseTheme(page, theme);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expectNoCriticalAxe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId("record-actions").first()).toBeVisible();
+    await expectNoCriticalAxe(page);
+  }
 });
 
 test("axe панели в обеих темах на широком и узком экране", async ({ page }) => {

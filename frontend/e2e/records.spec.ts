@@ -193,6 +193,108 @@ test("повторное сохранение не создаёт дубль, у
   await expect(page.getByTestId("page-status")).toContainText("0 записей");
 });
 
+test("Enter в поиске применяет фильтр как кнопка Применить", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await expect(page.getByTestId("records-filter-form")).toBeVisible();
+  await expect(page.getByTestId("apply-filters")).toHaveAttribute(
+    "type",
+    "submit",
+  );
+  await expect(
+    page.getByTestId("records-filter-form").getByTestId("density-compact"),
+  ).toHaveCount(0);
+  await expect(
+    page.getByTestId("records-filter-form").getByTestId("columns-menu"),
+  ).toHaveCount(0);
+  await page.getByTestId("record-search").fill("Рос");
+  await page.getByTestId("record-search").press("Enter");
+  await expect(page.getByTestId("records-table")).toContainText("RU");
+  await expect(page.getByTestId("records-table")).toContainText("Россия");
+  await expect(page.getByTestId("records-table")).not.toContainText("KZ");
+  await expect(page.getByTestId("page-status")).toContainText("1 записей");
+});
+
+test("Enter в пустом поиске, фильтре и на кнопке Применить", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await page.getByTestId("record-search").fill("Рос");
+  await page.getByTestId("apply-filters").click();
+  await expect(page.getByTestId("records-table")).not.toContainText("KZ");
+
+  await page.getByTestId("record-search").fill("");
+  await page.getByTestId("record-search").press("Enter");
+  await expect(page.getByTestId("records-table")).toContainText("KZ");
+  await expect(page.getByTestId("records-table")).toContainText("RU");
+
+  await chooseOption(page, "filter-field", "code");
+  await page.getByTestId("filter-value").fill("KZ");
+  await page.getByTestId("filter-value").press("Enter");
+  await expect(page.getByTestId("records-table")).toContainText("Казахстан");
+  await expect(page.getByTestId("records-table")).not.toContainText("RU");
+
+  await page.getByTestId("filter-value").fill("");
+  await page.getByTestId("apply-filters").focus();
+  await page.getByTestId("apply-filters").press("Enter");
+  await expect(page.getByTestId("records-table")).toContainText("RU");
+  await expect(page.getByTestId("records-table")).toContainText("KZ");
+
+  const name = uniqueName("ui_enterpage");
+  await createDictionary(page, { name, historized: false });
+  const lines = ["code,name"];
+  for (let index = 1; index <= 12; index += 1)
+    lines.push(`c${index},Name ${index}`);
+  const file = writeTemp(`${name}.csv`, lines.join("\n"));
+  await page.getByTestId("tab-import").click();
+  await page.getByTestId("import-file").setInputFiles(file);
+  await page.getByTestId("import-preview").click();
+  await page.getByTestId("import-commit").click();
+  await page.getByTestId("tab-records").click();
+  await expect(page.getByTestId("page-status")).toContainText("Стр. 1 · 12");
+  await page.getByTestId("page-next").click();
+  await expect(page.getByTestId("page-status")).toContainText("Стр. 2 · 12");
+  await page.getByTestId("record-search").fill("c1");
+  await page.getByTestId("record-search").press("Enter");
+  await expect(page.getByTestId("page-status")).toContainText("Стр. 1");
+  await expect(page.getByTestId("records-table")).toContainText("c1");
+  await expect(page.getByTestId("records-table")).not.toContainText("c8");
+});
+
+test("ввод без Enter не меняет таблицу, Enter в дате записи не применяет поиск", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  await openDictionary(page, "countries");
+  await expect(page.getByTestId("records-table")).toContainText("KZ");
+  await page.getByTestId("record-search").fill("Рос");
+  await page.getByTestId("page-header").click();
+  await expect(page.getByTestId("records-table")).toContainText("KZ");
+  await expect(page.getByTestId("records-table")).toContainText("RU");
+  await expect(page.getByTestId("page-status")).toContainText("5 записей");
+
+  const name = uniqueName("ui_enterdate");
+  await createDictionary(page, { name, historized: false, fields: "typed" });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("A-1");
+  await page.getByTestId("field-name").fill("Альфа");
+  await page.getByTestId("field-qty").fill("1");
+  await page.getByTestId("field-active").fill("да");
+  await page.getByTestId("field-released").fill("10.06.2024");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("A-1");
+  await page.getByTestId("record-search").fill("нет-такой-записи");
+  await openCreatePanel(page);
+  await page.getByTestId("field-released").fill("10.06.2024");
+  await page.getByTestId("field-released").press("Enter");
+  await expect(page.getByTestId("records-table")).toContainText("A-1");
+  await expect(page.getByTestId("records-no-match")).toHaveCount(0);
+  await expect(page.getByTestId("page-status")).toContainText("1 записей");
+});
+
 test("устаревший ETag показывает ошибку 412", async ({ browser }) => {
   const first = await browser.newPage();
   const second = await browser.newPage();

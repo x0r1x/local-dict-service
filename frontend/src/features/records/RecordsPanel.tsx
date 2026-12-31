@@ -427,7 +427,15 @@ export function RecordsPanel({
         data-testid="records-toolbar"
         className="flex flex-wrap items-end justify-between gap-3"
       >
-        <div className="flex flex-wrap items-end gap-2">
+        <form
+          data-testid="records-filter-form"
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setPage(1);
+            load().catch((err: Error) => setError(err.message));
+          }}
+        >
           <label className="flex flex-col gap-1 text-sm text-muted-foreground">
             Поиск
             <Input
@@ -491,17 +499,10 @@ export function RecordsPanel({
               )}
             </>
           )}
-          <Button
-            variant="secondary"
-            data-testid="apply-filters"
-            onClick={() => {
-              setPage(1);
-              load().catch((err: Error) => setError(err.message));
-            }}
-          >
+          <Button variant="secondary" type="submit" data-testid="apply-filters">
             Применить
           </Button>
-        </div>
+        </form>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             data-testid="density-comfortable"
@@ -786,7 +787,7 @@ export function RecordsPanel({
                 </button>
               </TableHead>
             ))}
-            <TableHead className="sticky right-0 bg-card"></TableHead>
+            <TableHead className="sticky right-0 z-10 bg-card pl-2"></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -806,12 +807,19 @@ export function RecordsPanel({
                   }
                 />
               </TableCell>
-              {visibleFields.map((field) => (
-                <TableCell key={field.name} className={cellPad}>
-                  {displayValue(field, row[field.name])}
-                </TableCell>
-              ))}
-              <TableCell className={`${cellPad} sticky right-0 bg-card`}>
+              {visibleFields.map((field) => {
+                const text = displayValue(field, row[field.name]);
+                return (
+                  <TableCell key={field.name} className={cellPad}>
+                    <span className="block max-w-48 truncate" title={text}>
+                      {text}
+                    </span>
+                  </TableCell>
+                );
+              })}
+              <TableCell
+                className={`${cellPad} sticky right-0 z-10 bg-card pl-2`}
+              >
                 <Popover
                   open={openActions === index}
                   onOpenChange={(open) => setOpenActions(open ? index : null)}

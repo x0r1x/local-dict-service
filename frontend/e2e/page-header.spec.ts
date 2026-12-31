@@ -2,8 +2,11 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
 import {
   chooseTheme,
+  createDictionary,
   login,
+  openCreatePanel,
   openDictionary,
+  uniqueName,
   waitForSettledUi,
 } from "./helpers";
 
@@ -89,6 +92,107 @@ test("редактор не видит удаление таблицы", async (
   await expect(page.getByTestId("add-record")).toBeEnabled();
   await expect(page.getByTestId("delete-dictionary")).toHaveCount(0);
   await expect(page.getByTestId("page-import")).toBeEnabled();
+});
+
+async function openFirstSnapshot(page: import("@playwright/test").Page) {
+  await page.getByTestId("tab-history").click();
+  await expect(page.getByTestId("snapshot-open").first()).toBeVisible();
+  await page.getByTestId("snapshot-open").first().click();
+  await expect(page.getByTestId("records-table")).toBeVisible();
+}
+
+async function returnToCurrentSnapshot(page: import("@playwright/test").Page) {
+  await page.getByTestId("tab-history").click();
+  await page.getByTestId("history-current").click();
+  await expect(page.getByTestId("records-table")).toBeVisible();
+}
+
+test("снимок отключает добавление записи и показывает причину", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_snapadd");
+  await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("S-1");
+  await page.getByTestId("field-name").fill("Снимок");
+  await page.getByTestId("effective-at").fill("10.06.2024 08:00");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("S-1");
+  await openFirstSnapshot(page);
+  await expect(page.getByTestId("add-record")).toBeDisabled();
+  await expect(page.getByTestId("snapshot-readonly")).toHaveText(
+    "Открыт снимок. Добавление записей недоступно.",
+  );
+  await expect(page.getByTestId("add-record")).toHaveAttribute(
+    "aria-describedby",
+    "snapshot-readonly",
+  );
+  await page.getByTestId("add-record").click({ force: true });
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+});
+
+test("viewer в снимке сохраняет причину роли", async ({ page }) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_snapview");
+  await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("S-1");
+  await page.getByTestId("field-name").fill("Снимок");
+  await page.getByTestId("effective-at").fill("10.06.2024 08:00");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("S-1");
+
+  await login(page, "viewer", "viewer");
+  await openDictionary(page, name);
+  await openFirstSnapshot(page);
+  await expect(page.getByTestId("add-record")).toBeDisabled();
+  await expect(page.getByTestId("viewer-readonly")).toHaveText(
+    "Просмотр, поиск и выгрузка доступны. Изменение записей недоступно.",
+  );
+  await expect(page.getByTestId("add-record")).toHaveAttribute(
+    "aria-describedby",
+    "viewer-readonly",
+  );
+  await expect(page.getByTestId("snapshot-readonly")).toHaveText(
+    "Открыт снимок. Добавление записей недоступно.",
+  );
+  await page.getByTestId("add-record").click({ force: true });
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+});
+
+test("после возврата к текущей версии admin снова добавляет запись", async ({
+  page,
+}) => {
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_snapback");
+  await createDictionary(page, { name, historized: true });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("S-1");
+  await page.getByTestId("field-name").fill("Снимок");
+  await page.getByTestId("effective-at").fill("10.06.2024 08:00");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("S-1");
+  await openFirstSnapshot(page);
+  await expect(page.getByTestId("add-record")).toBeDisabled();
+  await returnToCurrentSnapshot(page);
+  await expect(page.getByTestId("snapshot-readonly")).toHaveCount(0);
+  await expect(page.getByTestId("add-record")).toBeEnabled();
+  await page.getByTestId("add-record").click();
+  await expect(page.getByTestId("record-panel")).toBeVisible();
+  await page.getByTestId("record-cancel").click();
+  await expect(page.getByTestId("record-panel")).toHaveCount(0);
+
+  await openFirstSnapshot(page);
+  for (const theme of ["ops", "dark"] as const) {
+    await chooseTheme(page, theme);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expectNoCriticalAxe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId("add-record")).toBeVisible();
+    await expect(page.getByTestId("snapshot-readonly")).toBeVisible();
+    await expectNoCriticalAxe(page);
+  }
 });
 
 test("заголовок страницы проходит axe в обеих темах", async ({ page }) => {

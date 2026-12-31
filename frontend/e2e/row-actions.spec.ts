@@ -261,6 +261,31 @@ test("ключ удаления: пробел, регистр, Enter и обры
   await page.unroute("**/records/history?**");
 });
 
+test("на 390 длинное значение не прячет кнопку Действия", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page, "admin", "admin");
+  const name = uniqueName("ui_rowlong");
+  await createDictionary(page, { name, historized: false });
+  await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("L-1");
+  await page
+    .getByTestId("field-name")
+    .fill(
+      "Длинное значение колонки для проверки обрезки и закреплённых действий",
+    );
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("L-1");
+  const actions = page.getByTestId("record-actions").first();
+  await expect(actions).toBeVisible();
+  const box = await actions.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeGreaterThanOrEqual(24);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  await actions.click();
+  await expect(page.getByTestId("record-edit")).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
 test("axe меню и диалога в обеих темах на 1440 и 390", async ({ page }) => {
   await login(page, "admin", "admin");
   await openDictionary(page, "products");

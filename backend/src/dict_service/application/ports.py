@@ -64,6 +64,17 @@ class DictionaryRepository(Protocol):
         as_of: datetime | None = None,
     ) -> list[dict[str, Any]]: ...
 
+    def find_records_for_write(
+        self,
+        name: str,
+        *,
+        keys: list[dict[str, Any]],
+        unique_fields: list[str],
+        candidates: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]: ...
+
+    def current_records(self, name: str) -> list[dict[str, Any]]: ...
+
     def get_record(self, name: str, key: dict[str, Any]) -> dict[str, Any]: ...
 
     def insert_record(self, name: str, record: dict[str, Any], *, author: str, comment: str) -> dict[str, Any]: ...

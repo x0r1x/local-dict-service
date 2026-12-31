@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import date, datetime
 from typing import Any
 
@@ -238,9 +239,10 @@ class DictionaryService:
     ) -> int:
         dictionary = self._repository.get_dictionary(name)
         records = [validate_record(self._business_view(dictionary), payload) for payload in rows]
+        self._reject_duplicate_keys(dictionary, records)
         plan = strategy_for(dictionary, self._business_timezone).plan_import(
             dictionary,
-            self._repository.get_all_records(name),
+            self._planning_rows(dictionary, records),
             records,
             mode="append",
             effective_at=parse_moment(None, default_now=True),
@@ -263,7 +265,7 @@ class DictionaryService:
         with self._repository.exclusive_write(name, expected_snapshot_id):
             dictionary = self._repository.get_dictionary(name)
             record = validate_record(self._business_view(dictionary), payload)
-            existing = self._repository.get_all_records(name)
+            existing = self._planning_rows(dictionary, [record])
             plan = strategy_for(dictionary, self._business_timezone).plan_insert(
                 dictionary,
                 existing,
@@ -290,8 +292,8 @@ class DictionaryService:
         self._ensure(principal, Permission.DICT_WRITE_RECORDS)
         with self._repository.exclusive_write(name, expected_snapshot_id):
             dictionary = self._repository.get_dictionary(name)
-            current_rows = self._repository.get_all_records(name)
             validated_key = validate_key(self._business_view(dictionary), key)
+            current_rows = self._planning_rows(dictionary, [{**validated_key, **payload}], keys=[validated_key])
             key_tuple = record_key(dictionary, validated_key)
             strategy = strategy_for(dictionary, self._business_timezone)
             moment = parse_moment(effective_at, default_now=True)
@@ -301,6 +303,7 @@ class DictionaryService:
                 raise NotFoundError("Запись не найдена")
             merged = {**{field.name: current.get(field.name) for field in business_fields(dictionary)}, **payload}
             record = validate_record(self._business_view(dictionary), merged)
+            current_rows = self._planning_rows(dictionary, [record], keys=[validated_key])
             plan = strategy.plan_update(
                 dictionary,
                 current_rows,
@@ -342,7 +345,7 @@ class DictionaryService:
             validated = validate_key(self._business_view(dictionary), key)
             plan = strategy_for(dictionary, self._business_timezone).plan_delete(
                 dictionary,
-                self._repository.get_all_records(name),
+                self._planning_rows(dictionary, [validated], keys=[validated]),
                 validated,
                 effective_at=parse_moment(effective_at, default_now=True),
                 author=principal.username,
@@ -370,8 +373,14 @@ class DictionaryService:
         self._ensure(principal, Permission.DICT_IMPORT)
         rows = self._mapped_rows(name, filename, content, mapping)
         dictionary = self._repository.get_dictionary(name)
+        mapped_records = []
+        for raw in rows:
+            try:
+                mapped_records.append(validate_record(self._business_view(dictionary), raw))
+            except ValidationError:
+                continue
         existing = strategy_for(dictionary, self._business_timezone).read_current(
-            dictionary, self._repository.get_all_records(name)
+            dictionary, self._planning_rows(dictionary, mapped_records, replace=mode == "replace")
         )
         if mode == "replace" and not dictionary.historized:
             existing = []
@@ -421,10 +430,11 @@ class DictionaryService:
         rows = self._mapped_rows(name, filename, content, mapping)
         dictionary = self._repository.get_dictionary(name)
         records = [validate_record(self._business_view(dictionary), row) for row in rows]
+        self._reject_duplicate_keys(dictionary, records)
         with self._repository.exclusive_write(name, expected_snapshot_id):
             plan = strategy_for(dictionary, self._business_timezone).plan_import(
                 dictionary,
-                self._repository.get_all_records(name),
+                self._planning_rows(dictionary, records, replace=mode == "replace"),
                 records,
                 mode=mode,
                 effective_at=parse_moment(effective_at, default_now=True),
@@ -501,6 +511,37 @@ class DictionaryService:
                 raise NotFoundError("Запись не найдена")
             self._repository.replace_records(name, remaining, author=principal.username, comment="physical purge")
         self._refresh(name)
+
+    def _reject_duplicate_keys(self, dictionary: Dictionary, records: list[dict[str, Any]]) -> None:
+        counts = Counter(record_key(dictionary, record) for record in records)
+        duplicate = next((key for key, count in counts.items() if count > 1), None)
+        if duplicate is not None:
+            raise ValidationError("Пакет содержит повторяющийся первичный ключ", details={"key": list(duplicate)})
+
+    def _planning_rows(
+        self,
+        dictionary: Dictionary,
+        records: list[dict[str, Any]],
+        *,
+        keys: list[dict[str, Any]] | None = None,
+        replace: bool = False,
+    ) -> list[dict[str, Any]]:
+        if replace and not dictionary.historized:
+            return []
+        key_fields = [field.name for field in dictionary.fields if field.primary_key]
+        unique_fields = [field.name for field in dictionary.fields if field.unique and not field.primary_key]
+        lookup_keys = list(keys or [])
+        lookup_keys.extend({name: record.get(name) for name in key_fields} for record in records)
+        if replace and dictionary.historized:
+            lookup_keys.extend(
+                {name: row.get(name) for name in key_fields} for row in self._repository.current_records(dictionary.name)
+            )
+        return self._repository.find_records_for_write(
+            dictionary.name,
+            keys=lookup_keys,
+            unique_fields=unique_fields,
+            candidates=records,
+        )
 
     def _business_view(self, dictionary: Dictionary) -> Dictionary:
         return Dictionary(

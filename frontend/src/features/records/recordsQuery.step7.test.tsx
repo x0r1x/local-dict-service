@@ -255,7 +255,7 @@ describe("шаг 7: записи, placeholder и ETag", () => {
           call.url === "/api/v1/dictionaries/countries/records",
       );
       expect(post, "создание записи").toBeTruthy();
-      expect(post?.headers.get("If-Match")).toBe('"etag-open"');
+      expect(post?.headers.get("If-Match")).toBeNull();
     });
   });
 
@@ -331,14 +331,14 @@ describe("шаг 7: записи, placeholder и ETag", () => {
           call.url === "/api/v1/dictionaries/countries/records",
       );
       expect(post, "создание записи").toBeTruthy();
-      expect(post?.headers.get("If-Match")).toBe('"etag-open"');
+      expect(post?.headers.get("If-Match")).toBeNull();
     });
   });
 
-  it("после 412 перечитывает справочник, показывает текст про устаревшие данные и повтор проходит", async () => {
+  it("после 412 правки перечитывает справочник, показывает текст про устаревшие данные и повтор проходит", async () => {
     const calls: FetchCall[] = [];
-    let dictionaryEtag = '"etag-open"';
-    let recordPosts = 0;
+    let recordEtag = '"rec-open"';
+    let recordPuts = 0;
 
     vi.stubGlobal(
       "fetch",
@@ -349,28 +349,29 @@ describe("шаг 7: записи, placeholder и ETag", () => {
         calls.push({ url, method, headers });
 
         if (method === "GET" && url === "/api/v1/dictionaries/countries") {
-          return jsonResponse(dictionary, { etag: dictionaryEtag });
+          return jsonResponse(dictionary, { etag: '"etag-open"' });
         }
         if (method === "GET" && url.includes("/records?")) {
           return jsonResponse({
-            items: recordPosts > 1 ? [{ code: "N1", name: "Новая" }] : [],
-            total: recordPosts > 1 ? 1 : 0,
+            items: [{ code: "P1", name: "Имя P1" }],
+            total: 1,
             page: 1,
             page_size: 10,
+            record_etags: { '["P1"]': recordEtag },
           });
         }
         if (
-          method === "POST" &&
+          method === "PUT" &&
           url === "/api/v1/dictionaries/countries/records"
         ) {
-          recordPosts += 1;
+          recordPuts += 1;
           const match = headers.get("If-Match");
-          if (match !== dictionaryEtag) {
+          if (match !== recordEtag) {
             return jsonResponse({ detail: STALE_MESSAGE }, { status: 412 });
           }
           return jsonResponse(
-            { code: "N1", name: "Новая" },
-            { etag: '"etag-saved"' },
+            { code: "P1", name: "Новая" },
+            { etag: '"rec-saved"' },
           );
         }
         return jsonResponse(
@@ -382,21 +383,18 @@ describe("шаг 7: записи, placeholder и ETag", () => {
 
     const user = userEvent.setup();
     await renderRecords(
-      <RecordsPanel
-        dictionary={{ ...dictionary, record_count: 0 }}
-        me={me}
-        snapshotId={null}
-        createRequest={1}
-      />,
+      <RecordsPanel dictionary={dictionary} me={me} snapshotId={null} />,
     );
+    expect(await screen.findByText("P1")).toBeInTheDocument();
+    await user.click(screen.getByTestId("record-row"));
     expect(await screen.findByTestId("record-panel")).toBeInTheDocument();
 
-    dictionaryEtag = '"etag-later"';
+    recordEtag = '"rec-later"';
     await api.getDictionary("countries");
 
-    await user.type(screen.getByTestId("field-code"), "N1");
+    await user.clear(screen.getByTestId("field-name"));
     await user.type(screen.getByTestId("field-name"), "Новая");
-    await user.click(screen.getByTestId("record-insert"));
+    await user.click(screen.getByTestId("record-save"));
 
     expect(await screen.findByTestId("record-error-summary")).toHaveTextContent(
       STALE_MESSAGE,
@@ -409,16 +407,17 @@ describe("шаг 7: записи, placeholder и ETag", () => {
       ).length,
     ).toBeGreaterThan(1);
 
-    await user.click(screen.getByTestId("record-insert"));
+    await user.click(screen.getByTestId("record-save"));
     await waitFor(() => {
-      expect(recordPosts).toBeGreaterThan(1);
+      expect(recordPuts).toBeGreaterThan(1);
     });
     const retry = calls.filter(
       (call) =>
-        call.method === "POST" &&
+        call.method === "PUT" &&
         call.url === "/api/v1/dictionaries/countries/records",
     );
-    expect(retry.at(-1)?.headers.get("If-Match")).toBe('"etag-later"');
+    expect(retry[0]?.headers.get("If-Match")).toBe('"rec-open"');
+    expect(retry.at(-1)?.headers.get("If-Match")).toBe('"rec-later"');
   });
 
   it("удаляет выбранные записи с ETag, зафиксированным при открытии подтверждения", async () => {
@@ -435,7 +434,10 @@ describe("шаг 7: записи, placeholder и ETag", () => {
           return jsonResponse(dictionary, { etag: dictionaryEtag });
         }
         if (method === "GET" && url.includes("/records?")) {
-          return jsonResponse(recordPage(1, "P1"));
+          return jsonResponse({
+            ...recordPage(1, "P1"),
+            record_etags: { '["P1"]': '"rec-p1"' },
+          });
         }
         if (
           method === "DELETE" &&
@@ -470,7 +472,7 @@ describe("шаг 7: записи, placeholder и ETag", () => {
           call.url === "/api/v1/dictionaries/countries/records",
       );
       expect(del, "массовое удаление").toBeTruthy();
-      expect(del?.headers.get("If-Match")).toBe('"etag-open"');
+      expect(del?.headers.get("If-Match")).toBe('"rec-p1"');
     });
   });
 

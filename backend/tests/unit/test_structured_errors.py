@@ -318,11 +318,8 @@ def test_duplicate_primary_key_keeps_current_detail() -> None:
         headers={**ADMIN, "If-Match": etag(client, "products")},
         json={"values": {"sku": "A-1", "title": "Beta"}, "effective_at": "2024-06-10T09:00:00Z"},
     )
-    payload = assert_problem(response, status=422, detail="Значение поля sku должно быть уникальным")
-    errors = payload["errors"]
-    assert isinstance(errors, list) and errors
-    codes = {item["code"] for item in errors}
-    assert "duplicate_key" in codes or "unique" in codes
+    payload = assert_problem(response, status=409, detail="Запись с таким первичным ключом уже существует")
+    assert payload["code"] == "duplicate_key"
     client_app, _ = make_client()
 
     @client_app.app.get("/__step5/duplicate-key")

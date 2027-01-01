@@ -409,12 +409,24 @@ test("устаревший ETag показывает ошибку 412", async ({
   await second.getByTestId("field-code").fill("E-2");
   await second.getByTestId("field-name").fill("Второй");
   await second.getByTestId("record-insert").click();
+  await expect(second.getByTestId("records-table")).toContainText("E-2");
+  await expect(second.getByTestId("records-table")).toContainText("E-1");
+  await first.reload();
+  await expect(first.getByTestId("app-shell")).toBeVisible();
+  await openDictionary(first, name);
+  await second.reload();
+  await expect(second.getByTestId("app-shell")).toBeVisible();
+  await openDictionary(second, name);
+  await clickRowAction(first, "record-edit", 0);
+  await first.getByTestId("field-name").fill("Первый-A");
+  await clickRowAction(second, "record-edit", 0);
+  await second.getByTestId("field-name").fill("Первый-B");
+  await first.getByTestId("record-save").click();
+  await expect(first.getByTestId("records-table")).toContainText("Первый-A");
+  await second.getByTestId("record-save").click();
   await expect(second.getByTestId("record-error-summary")).toContainText(
     "Данные устарели: справочник уже изменён. Обновите страницу и повторите действие.",
   );
-  await second.getByTestId("record-insert").click();
-  await expect(second.getByTestId("records-table")).toContainText("E-2");
-  await expect(second.getByTestId("records-table")).toContainText("E-1");
   await first.close();
   await second.close();
 });

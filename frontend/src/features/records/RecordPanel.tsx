@@ -1,4 +1,11 @@
 import { useEffect, useRef } from "react";
+import {
+  Controller,
+  type Control,
+  type FieldErrors,
+  useWatch,
+} from "react-hook-form";
+import type { RecordFormValues } from "@/entities/record/model/recordFormSchema";
 import type { Dictionary, FieldSchema } from "@/shared/api/types";
 import { Button } from "@/shared/ui/button";
 import { DateField } from "@/shared/ui/date-field";
@@ -14,22 +21,26 @@ import {
 } from "@/shared/ui/sheet";
 import { fieldCaption } from "@/features/records/recordErrors";
 
+function fieldErrorMessage(
+  errors: FieldErrors<RecordFormValues>,
+  name: string,
+) {
+  const entry = errors.values?.[name];
+  return typeof entry?.message === "string" ? entry.message : "";
+}
+
 export function RecordPanel({
   open,
   mode,
   dictionary,
   fields,
-  draft,
-  effectiveAt,
+  control,
+  errors,
   timeZone,
   writable,
   snapshotOpen,
   saving,
-  fieldErrors,
-  summaryErrors,
-  onDraft,
   onDateInvalid,
-  onEffectiveAt,
   onSave,
   onCloseRequest,
   onCloseAutoFocus,
@@ -38,17 +49,13 @@ export function RecordPanel({
   mode: "create" | "edit";
   dictionary: Dictionary;
   fields: FieldSchema[];
-  draft: Record<string, string>;
-  effectiveAt: string;
+  control: Control<RecordFormValues>;
+  errors: FieldErrors<RecordFormValues>;
   timeZone: string;
   writable: boolean;
   snapshotOpen: boolean;
   saving: boolean;
-  fieldErrors: Record<string, string>;
-  summaryErrors: string[];
-  onDraft: (name: string, value: string) => void;
   onDateInvalid: (name: string, invalid: boolean) => void;
-  onEffectiveAt: (value: string) => void;
   onSave: () => void;
   onCloseRequest: () => void;
   onCloseAutoFocus: () => void;
@@ -56,11 +63,33 @@ export function RecordPanel({
   const summaryRef = useRef<HTMLDivElement>(null);
   const lockKey = mode === "edit";
   const wasOpen = useRef(false);
+  const values = useWatch({ control, name: "values" }) ?? {};
+  const fieldErrors: Record<string, string> = {};
+  for (const field of fields) {
+    const message = fieldErrorMessage(errors, field.name);
+    if (message) fieldErrors[field.name] = message;
+  }
+  if (typeof errors.effectiveAt?.message === "string") {
+    fieldErrors["effective-at"] = errors.effectiveAt.message;
+  }
+  const summaryErrors = [
+    ...new Set(
+      [
+        ...Object.values(fieldErrors),
+        typeof errors.root?.serverError?.message === "string"
+          ? errors.root.serverError.message
+          : "",
+      ].filter(Boolean),
+    ),
+  ];
+  const summarySignature = summaryErrors.join("\0");
 
   useEffect(() => {
     if (!open || summaryErrors.length === 0) return;
     summaryRef.current?.focus();
-  }, [open, summaryErrors]);
+    // summarySignature стабилизирует список сообщений между рендерами.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- focus when summary text changes
+  }, [open, summarySignature]);
 
   useEffect(() => {
     if (!open) {
@@ -186,32 +215,45 @@ export function RecordPanel({
                     {required ? " *" : ""}
                   </label>
                   {field.type === "date" ? (
-                    <DateField
-                      testId={`field-${field.name}`}
-                      disabled={!writable || locked}
-                      invalid={Boolean(error)}
-                      describedBy={describedBy || undefined}
-                      value={draft[field.name] || ""}
-                      onChange={(value) => onDraft(field.name, value)}
-                      onInvalidChange={(invalid) =>
-                        onDateInvalid(field.name, invalid)
-                      }
-                      showLocalError={!error}
+                    <Controller
+                      control={control}
+                      name={`values.${field.name}`}
+                      render={({ field: rhf }) => (
+                        <DateField
+                          testId={`field-${field.name}`}
+                          disabled={!writable || locked}
+                          invalid={Boolean(error)}
+                          describedBy={describedBy || undefined}
+                          value={rhf.value || values[field.name] || ""}
+                          onChange={rhf.onChange}
+                          onInvalidChange={(invalid) =>
+                            onDateInvalid(field.name, invalid)
+                          }
+                          showLocalError={!error}
+                        />
+                      )}
                     />
                   ) : (
-                    <Input
-                      id={`field-${field.name}`}
-                      data-testid={`field-${field.name}`}
-                      maxLength={field.type === "string" ? 1000 : undefined}
-                      disabled={!writable || locked}
-                      required={required}
-                      aria-required={required || undefined}
-                      aria-invalid={Boolean(error) || undefined}
-                      aria-describedby={describedBy || undefined}
-                      value={draft[field.name] || ""}
-                      onChange={(event) =>
-                        onDraft(field.name, event.target.value)
-                      }
+                    <Controller
+                      control={control}
+                      name={`values.${field.name}`}
+                      render={({ field: rhf }) => (
+                        <Input
+                          id={`field-${field.name}`}
+                          data-testid={`field-${field.name}`}
+                          maxLength={field.type === "string" ? 1000 : undefined}
+                          disabled={!writable || locked}
+                          required={required}
+                          aria-required={required || undefined}
+                          aria-invalid={Boolean(error) || undefined}
+                          aria-describedby={describedBy || undefined}
+                          value={rhf.value || ""}
+                          onChange={rhf.onChange}
+                          onBlur={rhf.onBlur}
+                          name={rhf.name}
+                          ref={rhf.ref}
+                        />
+                      )}
                     />
                   )}
                   {locked && (
@@ -240,18 +282,24 @@ export function RecordPanel({
                 <label htmlFor="effective-at" className="text-sm font-medium">
                   Дата действия ({timeZone})
                 </label>
-                <DateTimeField
-                  testId="effective-at"
-                  timeZone={timeZone}
-                  disabled={!writable}
-                  invalid={Boolean(fieldErrors["effective-at"])}
-                  describedBy={
-                    fieldErrors["effective-at"]
-                      ? "effective-at-error"
-                      : "effective-at-hint"
-                  }
-                  value={effectiveAt}
-                  onChange={onEffectiveAt}
+                <Controller
+                  control={control}
+                  name="effectiveAt"
+                  render={({ field: rhf }) => (
+                    <DateTimeField
+                      testId="effective-at"
+                      timeZone={timeZone}
+                      disabled={!writable}
+                      invalid={Boolean(fieldErrors["effective-at"])}
+                      describedBy={
+                        fieldErrors["effective-at"]
+                          ? "effective-at-error"
+                          : "effective-at-hint"
+                      }
+                      value={rhf.value || ""}
+                      onChange={rhf.onChange}
+                    />
+                  )}
                 />
                 <p
                   id="effective-at-hint"

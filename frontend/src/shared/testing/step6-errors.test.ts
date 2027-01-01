@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const frontendRoot = path.resolve(import.meta.dirname, "../../..");
 const srcRoot = path.join(frontendRoot, "src");
 const INDEX_GZIP_LIMIT = 99341;
-const WORKSPACE_GZIP_LIMIT = 127743;
+const WORKSPACE_GZIP_LIMIT = 65560;
 
 function readFrontend(relativePath: string) {
   return readFileSync(path.join(frontendRoot, relativePath), "utf8");
@@ -52,8 +52,11 @@ describe("шаг 6: разбор ошибок по {field, code, msg}", () => {
 
   it("передаёт ApiError в mapSaveError из панели записи", () => {
     const panel = readFrontend("src/features/records/RecordsPanel.tsx");
-    expect(panel).toMatch(/mapSaveError\(/);
+    const apply = readFrontend("src/features/records/applyServerErrors.ts");
+    expect(panel).toMatch(/applyServerErrors\(/);
+    expect(apply).toMatch(/mapSaveError\(/);
     expect(panel).not.toMatch(/mapSaveError\(\s*message\s*,/);
+    expect(apply).not.toMatch(/mapSaveError\(\s*message\s*,/);
     expect(panel).not.toMatch(/showPanelErrors\(\s*err\.message\s*\)/);
   });
 
@@ -79,7 +82,7 @@ describe("шаг 6: разбор ошибок по {field, code, msg}", () => {
     expect(editQuery).toContain('getByTestId("field-qty-error")');
   });
 
-  it("держит потолки бандла index 99341 и WorkspacePage 127743", () => {
+  it("держит потолки бандла index 99341 и WorkspacePage 65560", () => {
     const script = readFrontend("scripts/check-bundle.mjs");
     expect(script).toContain(String(INDEX_GZIP_LIMIT));
     expect(script).toContain(String(WORKSPACE_GZIP_LIMIT));

@@ -18,7 +18,10 @@ export default defineConfig({
           if (
             id.includes("@tanstack/react-query") ||
             id.includes("@tanstack/query-core") ||
-            id.includes("react-router")
+            id.includes("react-router") ||
+            id.includes("react-hook-form") ||
+            id.includes("@hookform/resolvers") ||
+            id.includes("/zod/")
           ) {
             return "vendor";
           }

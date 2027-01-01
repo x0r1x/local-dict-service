@@ -17,7 +17,7 @@ const GENERATE_API =
   "openapi-typescript ../docs/openapi.json -o src/shared/api/generated/schema.d.ts";
 const OPENAPI_TYPESCRIPT_VERSION = "7.13.0";
 const INDEX_GZIP_LIMIT = 99341;
-const WORKSPACE_GZIP_LIMIT = 127743;
+const WORKSPACE_GZIP_LIMIT = 65560;
 const EXPORTED_TYPES = [
   "FieldType",
   "FieldSchema",
@@ -201,7 +201,7 @@ describe("шаг 4: типы из OpenAPI и проверка drift", () => {
     expect(porcelain.stdout.trim().length).toBeGreaterThan(0);
   });
 
-  it("держит потолки бандла index 99341 и WorkspacePage 127743", () => {
+  it("держит потолки бандла index 99341 и WorkspacePage 65560", () => {
     const script = readFrontend("scripts/check-bundle.mjs");
     expect(script).toContain(String(INDEX_GZIP_LIMIT));
     expect(script).toContain(String(WORKSPACE_GZIP_LIMIT));

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
 import { ApiError } from "@/shared/api/apiError";
@@ -26,6 +27,12 @@ import {
   TableRow,
 } from "@/shared/ui/table";
 
+type ImportFormValues = {
+  mapping: Record<string, string>;
+  mode: string;
+  effectiveAt: string;
+};
+
 export function ImportPanel({
   dictionary,
   onDone,
@@ -35,11 +42,15 @@ export function ImportPanel({
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [mode, setMode] = useState("append");
   const [validation, setValidation] = useState<ImportValidation | null>(null);
   const [error, setError] = useState("");
-  const [effectiveAt, setEffectiveAt] = useState("");
+  const form = useForm<ImportFormValues>({
+    defaultValues: { mapping: {}, mode: "append", effectiveAt: "" },
+  });
+  const mapping = useWatch({ control: form.control, name: "mapping" }) ?? {};
+  const mode = useWatch({ control: form.control, name: "mode" }) ?? "append";
+  const effectiveAt =
+    useWatch({ control: form.control, name: "effectiveAt" }) ?? "";
   const queryClient = useQueryClient();
   const dictionaryQuery = useDictionaryQuery(dictionary.name);
   const commitMatch = useRef<IfMatchContext>({});
@@ -89,7 +100,7 @@ export function ImportPanel({
           try {
             const data = await api.previewImport(dictionary.name, file);
             setPreview(data);
-            setMapping(data.suggested_mapping);
+            form.setValue("mapping", data.suggested_mapping);
             setError("");
           } catch (err) {
             setError((err as Error).message);
@@ -118,16 +129,19 @@ export function ImportPanel({
                 <TableRow key={column}>
                   <TableCell>{column}</TableCell>
                   <TableCell>
-                    <FieldSelect
-                      testId={`import-map-${column}`}
-                      value={mapping[column] || "__none"}
-                      onValueChange={(value) =>
-                        setMapping({
-                          ...mapping,
-                          [column]: value === "__none" ? "" : value,
-                        })
-                      }
-                      options={fieldOptions}
+                    <Controller
+                      control={form.control}
+                      name={`mapping.${column}`}
+                      render={({ field }) => (
+                        <FieldSelect
+                          testId={`import-map-${column}`}
+                          value={field.value || mapping[column] || "__none"}
+                          onValueChange={(value) =>
+                            field.onChange(value === "__none" ? "" : value)
+                          }
+                          options={fieldOptions}
+                        />
+                      )}
                     />
                   </TableCell>
                 </TableRow>
@@ -138,22 +152,34 @@ export function ImportPanel({
             {dictionary.historized && (
               <label className="flex flex-col gap-1 text-sm text-muted-foreground">
                 Дата действия ({getBusinessTimezone()})
-                <DateTimeField
-                  testId="import-effective-at"
-                  timeZone={getBusinessTimezone()}
-                  value={effectiveAt}
-                  onChange={setEffectiveAt}
+                <Controller
+                  control={form.control}
+                  name="effectiveAt"
+                  render={({ field }) => (
+                    <DateTimeField
+                      testId="import-effective-at"
+                      timeZone={getBusinessTimezone()}
+                      value={field.value}
+                      onChange={field.onChange}
+                    />
+                  )}
                 />
               </label>
             )}
-            <FieldSelect
-              testId="import-mode"
-              value={mode}
-              onValueChange={setMode}
-              options={[
-                { value: "append", label: "Добавить к существующим" },
-                { value: "replace", label: "Полная замена" },
-              ]}
+            <Controller
+              control={form.control}
+              name="mode"
+              render={({ field }) => (
+                <FieldSelect
+                  testId="import-mode"
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  options={[
+                    { value: "append", label: "Добавить к существующим" },
+                    { value: "replace", label: "Полная замена" },
+                  ]}
+                />
+              )}
             />
             <Button
               variant="secondary"

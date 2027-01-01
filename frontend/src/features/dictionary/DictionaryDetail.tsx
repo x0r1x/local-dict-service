@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { FormProvider, useForm } from "react-hook-form";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { fetchDictionary } from "@/entities/dictionary/api";
 import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
@@ -9,7 +10,7 @@ import { api } from "@/shared/api/client";
 import type { IfMatchContext } from "@/shared/api/etag";
 import { queryKeys } from "@/shared/api/queryKeys";
 import { invalidateDictionaryQueries } from "@/shared/api/queryInvalidation";
-import type { Dictionary, Me } from "@/shared/api/types";
+import type { Dictionary, FieldSchema, Me } from "@/shared/api/types";
 import { getBusinessTimezone } from "@/shared/auth/session";
 import { formatBusinessMoment } from "@/shared/lib/datetime";
 import { can } from "@/shared/lib/permissions";
@@ -62,7 +63,11 @@ export function DictionaryDetail({
         ? "history"
         : "records";
   const travel = searchParams.get("snapshot");
-  const [fields, setFields] = useState(dictionary.fields);
+  const schemaForm = useForm<{ fields: FieldSchema[] }>({
+    defaultValues: {
+      fields: dictionary.fields.filter((field) => !field.system),
+    },
+  });
   const [error, setError] = useState("");
   const schemaMatch = useRef<IfMatchContext>({});
   const deleteDictMatch = useRef<IfMatchContext>({});
@@ -85,8 +90,10 @@ export function DictionaryDetail({
 
   useEffect(() => {
     // Сброс локального UI при смене справочника или снимка; перенос в рендер меняет поведение.
+    schemaForm.reset({
+      fields: dictionary.fields.filter((field) => !field.system),
+    });
     // eslint-disable-next-line react-hooks/set-state-in-effect -- keep current reset timing
-    setFields(dictionary.fields);
     setError("");
     schemaMatch.current = {};
     deleteDictMatch.current = {};
@@ -169,7 +176,16 @@ export function DictionaryDetail({
       const updated = await api.updateSchema(
         dictionary.name,
         {
-          fields,
+          fields: schemaForm.getValues("fields").map((field) => ({
+            name: field.name,
+            type: field.type,
+            required: field.required,
+            primary_key: field.primary_key,
+            unique: field.unique,
+            description: field.description,
+            system: field.system,
+            field_id: field.field_id,
+          })),
           comment: "изменение схемы",
         },
         schemaMatch.current,
@@ -406,15 +422,15 @@ export function DictionaryDetail({
                   </p>
                 )}
                 <Suspense fallback={<p role="status">Загрузка…</p>}>
-                  <SchemaEditor
-                    fields={fields.filter((field) => !field.system)}
-                    onChange={setFields}
-                    readOnly={
-                      !can(me.permissions, "dict.schema") ||
-                      schemaSaving ||
-                      snapshotOpen
-                    }
-                  />
+                  <FormProvider {...schemaForm}>
+                    <SchemaEditor
+                      readOnly={
+                        !can(me.permissions, "dict.schema") ||
+                        schemaSaving ||
+                        snapshotOpen
+                      }
+                    />
+                  </FormProvider>
                 </Suspense>
                 {can(me.permissions, "dict.schema") && (
                   <DisabledHint disabled={snapshotOpen} action="Сбросить">
@@ -423,7 +439,11 @@ export function DictionaryDetail({
                       data-testid="schema-reset"
                       disabled={schemaSaving || snapshotOpen}
                       onClick={() => {
-                        setFields(dictionary.fields);
+                        schemaForm.reset({
+                          fields: dictionary.fields.filter(
+                            (field) => !field.system,
+                          ),
+                        });
                         setError("");
                       }}
                     >

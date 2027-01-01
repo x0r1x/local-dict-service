@@ -3,8 +3,8 @@ import path from "node:path";
 import { compressSync } from "@derodero24/comprs/next";
 
 const INDEX_GZIP_LIMIT = 99341;
-// Рост от 016/017, база 116130, дата 31.12.2026.
-const WORKSPACE_GZIP_LIMIT = 127743;
+// Шаг 9: факт 59600, потолок floor(59600 * 1.10) = 65560, дата 01.01.2027.
+const WORKSPACE_GZIP_LIMIT = 65560;
 const assetsDir = path.resolve(import.meta.dirname, "../dist/assets");
 
 function viteReportBytes(gzipSize) {

@@ -6,7 +6,7 @@ const frontendRoot = path.resolve(import.meta.dirname, "../../..");
 const repoRoot = path.resolve(frontendRoot, "..");
 const srcRoot = path.join(frontendRoot, "src");
 const INDEX_GZIP_LIMIT = 99341;
-const WORKSPACE_GZIP_LIMIT = 127743;
+const WORKSPACE_GZIP_LIMIT = 65560;
 const ROUTER_VERSION = "8.5.5";
 
 function readFrontend(relativePath: string) {
@@ -168,7 +168,7 @@ describe("шаг 8: пути React Router и раздача SPA", () => {
     expect(login).not.toMatch(/retry|retries|sleep|waitForTimeout|setTimeout/);
   });
 
-  it("держит потолки бандла 99341 и 127743", () => {
+  it("держит потолки бандла 99341 и 65560", () => {
     const script = readFrontend("scripts/check-bundle.mjs");
     expect(script).toContain(String(INDEX_GZIP_LIMIT));
     expect(script).toContain(String(WORKSPACE_GZIP_LIMIT));

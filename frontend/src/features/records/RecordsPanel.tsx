@@ -5,10 +5,15 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
 import { fetchRecordHistory, fetchRecords } from "@/entities/record/api";
+import {
+  recordFormResolver,
+  type RecordFormValues,
+} from "@/entities/record/model/recordFormSchema";
 import { api } from "@/shared/api/client";
 import { ApiError } from "@/shared/api/apiError";
 import { MISSING_RECORD_ETAG, type IfMatchContext } from "@/shared/api/etag";
@@ -34,11 +39,7 @@ import { DateTimeField } from "@/shared/ui/date-time-field";
 import { FieldSelect } from "@/shared/ui/field-select";
 import { Input } from "@/shared/ui/input";
 import { RecordPanel } from "@/features/records/RecordPanel";
-import {
-  invalidDateMessage,
-  mapSaveError,
-  requiredFieldMessage,
-} from "@/features/records/recordErrors";
+import { applyServerErrors } from "@/features/records/applyServerErrors";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import {
   Sheet,
@@ -112,9 +113,8 @@ export function RecordsPanel({
   const [search, setSearch] = useState(appliedSearch);
   const [filterField, setFilterField] = useState(appliedFilterField);
   const [filterValue, setFilterValue] = useState(appliedFilterValue);
-  const [draft, setDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
-  const [effectiveAt, setEffectiveAt] = useState("");
+  const [listEffectiveAt, setListEffectiveAt] = useState("");
   const [asOfMode, setAsOfMode] = useState<"date" | "datetime">(
     asOfDttmParam ? "datetime" : "date",
   );
@@ -155,8 +155,6 @@ export function RecordsPanel({
   );
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelMode, setPanelMode] = useState<"create" | "edit">("create");
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [summaryErrors, setSummaryErrors] = useState<string[]>([]);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [deleteEffectiveAt, setDeleteEffectiveAt] = useState("");
   const [panelExited, setPanelExited] = useState(true);
@@ -226,6 +224,16 @@ export function RecordsPanel({
     () => dictionary.fields.filter((field) => !field.system),
     [dictionary.fields],
   );
+  const recordForm = useForm<RecordFormValues>({
+    defaultValues: { values: {}, effectiveAt: "" },
+    mode: "onSubmit",
+    resolver: (values, context, options) =>
+      recordFormResolver(businessFields, () => invalidDates.current)(
+        values,
+        context,
+        options,
+      ),
+  });
 
   const timeZone = getBusinessTimezone();
 
@@ -247,8 +255,10 @@ export function RecordsPanel({
   }
 
   function panelDirty() {
+    const current = recordForm.getValues();
     return (
-      draftSignature(draft, effectiveAt) !== initialDraft.current ||
+      draftSignature(current.values, current.effectiveAt) !==
+        initialDraft.current ||
       Object.values(invalidDates.current).some(Boolean)
     );
   }
@@ -291,25 +301,24 @@ export function RecordsPanel({
   }
 
   function showPanelErrors(error: Error) {
+    recordForm.clearErrors();
     if (error instanceof ApiError) {
-      const mapped = mapSaveError(error, businessFields);
-      setFieldErrors(mapped.fields);
-      setSummaryErrors(mapped.summary);
+      applyServerErrors(error, businessFields, recordForm.setError);
       return;
     }
-    setFieldErrors({});
-    setSummaryErrors([error.message]);
+    recordForm.setError("root.serverError", {
+      type: "server",
+      message: error.message,
+    });
   }
 
   function closePanel() {
     panelSession.current += 1;
     setPanelOpen(false);
     recordMatch.current = {};
-    setDraft({});
+    recordForm.reset({ values: {}, effectiveAt: "" });
     setEditingKey(null);
-    setEffectiveAt("");
-    setFieldErrors({});
-    setSummaryErrors([]);
+    setListEffectiveAt("");
     setConfirmDiscard(false);
     invalidDates.current = {};
   }
@@ -330,11 +339,14 @@ export function RecordsPanel({
     rememberOpener("add-record");
     panelSession.current += 1;
     setPanelMode("create");
-    setDraft({});
+    recordForm.reset({
+      values: Object.fromEntries(
+        businessFields.map((field) => [field.name, ""]),
+      ),
+      effectiveAt: "",
+    });
     setEditingKey(null);
-    setEffectiveAt("");
-    setFieldErrors({});
-    setSummaryErrors([]);
+    setListEffectiveAt("");
     setError("");
     invalidDates.current = {};
     initialDraft.current = draftSignature({}, "");
@@ -357,7 +369,7 @@ export function RecordsPanel({
       ]),
     );
     setPanelMode("edit");
-    setDraft(next);
+    recordForm.reset({ values: next, effectiveAt: "" });
     setEditingKey(
       Object.fromEntries(
         businessFields
@@ -365,9 +377,7 @@ export function RecordsPanel({
           .map((field) => [field.name, next[field.name]]),
       ),
     );
-    setEffectiveAt("");
-    setFieldErrors({});
-    setSummaryErrors([]);
+    setListEffectiveAt("");
     setError("");
     invalidDates.current = {};
     initialDraft.current = draftSignature(next, "");
@@ -946,8 +956,8 @@ export function RecordsPanel({
               testId="effective-at"
               timeZone={timeZone}
               disabled={!writable}
-              value={effectiveAt}
-              onChange={setEffectiveAt}
+              value={listEffectiveAt}
+              onChange={setListEffectiveAt}
             />
           </label>
         )}
@@ -1376,105 +1386,45 @@ export function RecordsPanel({
         mode={panelMode}
         dictionary={dictionary}
         fields={businessFields}
-        draft={draft}
-        effectiveAt={effectiveAt}
+        control={recordForm.control}
+        errors={recordForm.formState.errors}
         timeZone={timeZone}
         writable={writable}
         snapshotOpen={Boolean(snapshotId)}
         saving={saving}
-        fieldErrors={fieldErrors}
-        summaryErrors={summaryErrors}
-        onDraft={(name, value) =>
-          setDraft((current) => ({ ...current, [name]: value }))
-        }
         onDateInvalid={(name, invalid) => {
           invalidDates.current = { ...invalidDates.current, [name]: invalid };
         }}
-        onEffectiveAt={setEffectiveAt}
         onCloseRequest={requestClosePanel}
         onCloseAutoFocus={restoreOpener}
-        onSave={async () => {
-          if (savingRef.current || !writable) return;
-          const nextErrors: Record<string, string> = {};
-          for (const field of businessFields) {
-            if (invalidDates.current[field.name]) {
-              nextErrors[field.name] = invalidDateMessage(field);
-              continue;
-            }
-            if (
-              (field.required || field.primary_key) &&
-              !(draft[field.name] || "").trim()
-            ) {
-              nextErrors[field.name] = requiredFieldMessage(field);
-            }
-          }
-          const effective = parseEffective(effectiveAt, (message) => {
-            nextErrors["effective-at"] = message;
-          });
-          if (Object.keys(nextErrors).length > 0 || effective === null) {
-            setFieldErrors(nextErrors);
-            setSummaryErrors([...new Set(Object.values(nextErrors))]);
-            return;
-          }
-          const session = panelSession.current;
-          const seq = ++saveSeq.current;
-          savingRef.current = true;
-          setSaving(true);
-          setFieldErrors({});
-          setSummaryErrors([]);
-          const payload = editingKey ? { ...draft, ...editingKey } : draft;
-          if (panelMode === "edit") {
-            if (!recordMatch.current.recordEtag && editingKey) {
-              const row = rows.find((item) =>
-                businessFields
-                  .filter((field) => field.primary_key)
-                  .every(
-                    (field) =>
-                      String(item[field.name] ?? "") === editingKey[field.name],
-                  ),
-              );
-              if (row) freezeRecordMatch(recordMatch, row);
-            }
-            if (!recordMatch.current.recordEtag) {
-              const refreshed = await recordsQuery.refetch();
-              const row =
-                rows.find((item) =>
+        onSave={() => {
+          void recordForm.handleSubmit(async (formValues) => {
+            if (savingRef.current || !writable) return;
+            const effective = formValues.effectiveAt
+              ? businessMomentToUtc(formValues.effectiveAt, timeZone) || ""
+              : "";
+            const session = panelSession.current;
+            const seq = ++saveSeq.current;
+            savingRef.current = true;
+            setSaving(true);
+            recordForm.clearErrors();
+            const draft = formValues.values;
+            const payload = editingKey ? { ...draft, ...editingKey } : draft;
+            if (panelMode === "edit") {
+              if (!recordMatch.current.recordEtag && editingKey) {
+                const row = rows.find((item) =>
                   businessFields
                     .filter((field) => field.primary_key)
                     .every(
                       (field) =>
                         String(item[field.name] ?? "") ===
-                        String(payload[field.name] ?? ""),
+                        editingKey[field.name],
                     ),
-                ) ?? payload;
-              freezeRecordMatch(recordMatch, row, refreshed.data);
-            }
-            if (!recordMatch.current.recordEtag) {
-              showPanelErrors(new Error(MISSING_RECORD_ETAG));
-              savingRef.current = false;
-              setSaving(false);
-              return;
-            }
-          }
-          const request = saveMutation.mutateAsync({
-            mode: panelMode,
-            payload,
-            effective,
-            ctx: recordMatch.current,
-          });
-          request
-            .then(async () => {
-              if (seq !== saveSeq.current || session !== panelSession.current)
-                return;
-              closePanel();
-              toast.success("Запись сохранена");
-              savingRef.current = false;
-              setSaving(false);
-            })
-            .catch(async (err: Error) => {
-              if (seq !== saveSeq.current || session !== panelSession.current)
-                return;
-              if (err instanceof ApiError && err.status === 412) {
+                );
+                if (row) freezeRecordMatch(recordMatch, row);
+              }
+              if (!recordMatch.current.recordEtag) {
+                const refreshed = await recordsQuery.refetch();
                 const row =
                   rows.find((item) =>
                     businessFields
@@ -1485,15 +1435,54 @@ export function RecordsPanel({
                           String(payload[field.name] ?? ""),
                       ),
                   ) ?? payload;
-                await refreshFrozenMatch(recordMatch, row);
+                freezeRecordMatch(recordMatch, row, refreshed.data);
               }
-              showPanelErrors(err);
-            })
-            .finally(() => {
-              if (seq !== saveSeq.current) return;
-              savingRef.current = false;
-              setSaving(false);
+              if (!recordMatch.current.recordEtag) {
+                showPanelErrors(new Error(MISSING_RECORD_ETAG));
+                savingRef.current = false;
+                setSaving(false);
+                return;
+              }
+            }
+            const request = saveMutation.mutateAsync({
+              mode: panelMode,
+              payload,
+              effective,
+              ctx: recordMatch.current,
             });
+            request
+              .then(async () => {
+                if (seq !== saveSeq.current || session !== panelSession.current)
+                  return;
+                closePanel();
+                toast.success("Запись сохранена");
+                savingRef.current = false;
+                setSaving(false);
+              })
+              .catch(async (err: Error) => {
+                if (seq !== saveSeq.current || session !== panelSession.current)
+                  return;
+                if (err instanceof ApiError && err.status === 412) {
+                  const row =
+                    rows.find((item) =>
+                      businessFields
+                        .filter((field) => field.primary_key)
+                        .every(
+                          (field) =>
+                            String(item[field.name] ?? "") ===
+                            String(payload[field.name] ?? ""),
+                        ),
+                    ) ?? payload;
+                  await refreshFrozenMatch(recordMatch, row);
+                }
+                showPanelErrors(err);
+              })
+              .finally(() => {
+                if (seq !== saveSeq.current) return;
+                savingRef.current = false;
+                setSaving(false);
+              });
+          })();
         }}
       />
       <ConfirmDialog
@@ -1616,7 +1605,7 @@ export function RecordsPanel({
           const chosen = selectedRows;
           setPendingBulkDelete(false);
 
-          const effective = parseEffective(effectiveAt, setError);
+          const effective = parseEffective(listEffectiveAt, setError);
           if (effective === null) return;
           void (async () => {
             try {

@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { RecordsPanel } from "@/features/records/RecordsPanel";
 import type { Dictionary, Me } from "@/shared/api/types";
@@ -92,9 +93,11 @@ async function renderRecords(ui: ReactElement) {
     },
   });
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <query.QueryClientProvider client={client}>
-      {children}
-    </query.QueryClientProvider>
+    <MemoryRouter>
+      <query.QueryClientProvider client={client}>
+        {children}
+      </query.QueryClientProvider>
+    </MemoryRouter>
   );
   return render(ui, { wrapper });
 }

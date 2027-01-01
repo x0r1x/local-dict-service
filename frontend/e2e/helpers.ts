@@ -35,13 +35,12 @@ async function logoutRedirectPending(page: Page) {
     return await page.evaluate(() => {
       if (document.documentElement.dataset.logoutPending === "1") return true;
       const shell = document.querySelector("[data-testid='app-shell']");
-      if (sessionStorage.getItem("logoutPending") === "1" && !shell) return true;
+      if (sessionStorage.getItem("logoutPending") === "1" && !shell)
+        return true;
       const onApp =
         (location.protocol === "http:" || location.protocol === "https:") &&
         !location.pathname.includes("/protocol/openid-connect/");
-      return Boolean(
-        onApp && !shell && !document.querySelector("#username"),
-      );
+      return Boolean(onApp && !shell && !document.querySelector("#username"));
     });
   } catch {
     return true;

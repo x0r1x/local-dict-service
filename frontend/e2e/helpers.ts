@@ -22,36 +22,17 @@ export async function waitForSettledUi(page: Page) {
   );
 }
 
-function isLogoutFinalUrl(url: URL) {
-  return url.pathname.includes("/protocol/openid-connect/auth");
-}
+const keycloakAuthUrl = /\/realms\/[^/]+\/protocol\/openid-connect\/auth/;
 
-async function waitForLogoutFinalUrl(page: Page) {
-  const href = page.url();
-  if (
-    href.includes("/protocol/openid-connect/logout") ||
-    href.includes("/protocol/openid-connect/auth") ||
-    href.includes("#logout")
-  ) {
-    await page.waitForURL(isLogoutFinalUrl);
-    return;
-  }
-  if (!href.startsWith("http://") && !href.startsWith("https://")) return;
-  try {
-    const shell = await page.getByTestId("app-shell").count();
-    const username = await page.locator("#username").count();
-    if (shell === 0 && username === 0) {
-      await page.waitForURL(isLogoutFinalUrl);
-    }
-  } catch {
-    await page.waitForURL(isLogoutFinalUrl);
-  }
+export async function expectKeycloakLoginForm(page: Page) {
+  await page.waitForURL(keycloakAuthUrl);
+  await expect(page.getByLabel("username")).toBeVisible();
 }
 
 export async function login(page: Page, username: string, password: string) {
-  await waitForLogoutFinalUrl(page);
   await page.context().clearCookies();
   await page.goto("/");
+  await page.waitForURL(keycloakAuthUrl);
   await page.locator("#username").fill(username);
   await page.locator("#password").fill(password);
   await page.locator("#kc-login").click();

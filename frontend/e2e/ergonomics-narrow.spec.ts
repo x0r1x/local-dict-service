@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./fixtures";
 import {
   chooseTheme,
+  expectKeycloakLoginForm,
   login,
   openCatalog,
   openDictionary,
@@ -123,7 +124,7 @@ for (const size of NARROW) {
     ).toHaveCount(0);
     await expect(page.getByTestId("logout")).toBeVisible();
     await page.getByTestId("logout").click();
-    await expect(page.locator("#username")).toBeVisible();
+    await expectKeycloakLoginForm(page);
   });
 }
 
@@ -187,7 +188,7 @@ test("одно поле создания и схема viewer сохраняют
 
   await page.getByTestId("user-menu").click();
   await page.getByTestId("logout").click();
-  await expect(page.locator("#username")).toBeVisible();
+  await expectKeycloakLoginForm(page);
 
   await login(page, "viewer", "viewer");
   await openDictionary(page, "countries");

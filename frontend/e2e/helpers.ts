@@ -22,10 +22,25 @@ export async function waitForSettledUi(page: Page) {
   );
 }
 
+function isLogoutFinalUrl(url: URL) {
+  return url.pathname.includes("/protocol/openid-connect/auth");
+}
+
+async function logoutRedirectPending(page: Page) {
+  if (page.url().includes("/protocol/openid-connect/logout")) return true;
+  try {
+    return await page.evaluate(
+      () => document.documentElement.dataset.logoutPending === "1",
+    );
+  } catch {
+    return true;
+  }
+}
+
 export async function login(page: Page, username: string, password: string) {
-  await page.waitForFunction(
-    () => document.documentElement.dataset.logoutPending !== "1",
-  );
+  if (await logoutRedirectPending(page)) {
+    await page.waitForURL(isLogoutFinalUrl);
+  }
   await page.context().clearCookies();
   await page.goto("/");
   await page.locator("#username").fill(username);

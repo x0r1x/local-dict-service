@@ -319,7 +319,6 @@ export function RecordsPanel({
     invalidDates.current = {};
     initialDraft.current = draftSignature({}, "");
     recordMatch.current = {};
-    freezeMatch(recordMatch);
     setPanelOpen(true);
   }
 
@@ -352,7 +351,7 @@ export function RecordsPanel({
     setError("");
     invalidDates.current = {};
     initialDraft.current = draftSignature(next, "");
-    freezeMatch(recordMatch);
+    freezeRecordMatch(recordMatch, row);
     setPanelOpen(true);
   }
 
@@ -551,13 +550,52 @@ export function RecordsPanel({
     label: field.name,
   }));
 
-  function freezeMatch(target: { current: IfMatchContext }) {
-    target.current = { etag: dictionaryQuery.data?.etag };
+  function canonMoment(value: unknown): string {
+    const text = String(value ?? "");
+    const parsed = new Date(
+      text.endsWith("Z") || /[+-]\d\d:\d\d$/.test(text) ? text : `${text}Z`,
+    );
+    if (Number.isNaN(parsed.getTime())) return text;
+    const iso = parsed.toISOString();
+    return iso.endsWith(".000Z") ? iso.replace(".000Z", "Z") : iso;
   }
 
-  async function refreshFrozenMatch(target: { current: IfMatchContext }) {
-    const refreshed = await dictionaryQuery.refetch();
-    target.current = { etag: refreshed.data?.etag };
+  function recordEtagsKey(row: Record<string, unknown>): string {
+    const values = businessFields
+      .filter((field) => field.primary_key)
+      .map((field) => row[field.name]);
+    if (dictionary.historized) {
+      values.push(canonMoment(row[dictionary.valid_from_column]));
+    }
+    return JSON.stringify(values);
+  }
+
+  function recordEtagOf(
+    row: Record<string, unknown>,
+    etags: Record<string, string> | undefined = pageData?.record_etags,
+  ): string | undefined {
+    return etags?.[recordEtagsKey(row)];
+  }
+
+  function freezeRecordMatch(
+    target: { current: IfMatchContext },
+    row: Record<string, unknown>,
+    etags?: Record<string, string>,
+  ) {
+    target.current = { recordEtag: recordEtagOf(row, etags) };
+  }
+
+  async function refreshFrozenMatch(
+    target: { current: IfMatchContext },
+    row?: Record<string, unknown> | null,
+  ) {
+    await dictionaryQuery.refetch();
+    const refreshed = await recordsQuery.refetch();
+    if (row) {
+      target.current = {
+        recordEtag: recordEtagOf(row, refreshed.data?.record_etags),
+      };
+    }
   }
 
   function applyFilters() {
@@ -585,11 +623,19 @@ export function RecordsPanel({
   }
 
   useEffect(() => {
-    if (!panelOpen) return;
-    if (!recordMatch.current.etag && dictionaryQuery.data?.etag) {
-      recordMatch.current = { etag: dictionaryQuery.data.etag };
+    if (!panelOpen || panelMode !== "edit" || !editingKey) return;
+    if (!recordMatch.current.recordEtag) {
+      const row = rows.find((item) =>
+        businessFields
+          .filter((field) => field.primary_key)
+          .every(
+            (field) =>
+              String(item[field.name] ?? "") === editingKey[field.name],
+          ),
+      );
+      if (row) freezeRecordMatch(recordMatch, row);
     }
-  }, [panelOpen, dictionaryQuery.data?.etag]);
+  }, [panelOpen, panelMode, editingKey, rows, pageData?.record_etags]);
 
   useEffect(() => {
     localStorage.setItem("dict-density", density);
@@ -980,7 +1026,6 @@ export function RecordsPanel({
               disabled={!writable}
               onClick={() => {
                 bulkMatch.current = {};
-                freezeMatch(bulkMatch);
                 setPendingBulkDelete(true);
               }}
             >
@@ -1201,7 +1246,7 @@ export function RecordsPanel({
                             setDeleteKey("");
                             setDeleteEffectiveAt("");
                             deleteMatch.current = {};
-                            freezeMatch(deleteMatch);
+                            freezeRecordMatch(deleteMatch, row);
                             setPendingDelete(row);
                           }}
                         >
@@ -1294,7 +1339,21 @@ export function RecordsPanel({
           setFieldErrors({});
           setSummaryErrors([]);
           const payload = editingKey ? { ...draft, ...editingKey } : draft;
-          if (!recordMatch.current.etag) freezeMatch(recordMatch);
+          if (
+            panelMode === "edit" &&
+            !recordMatch.current.recordEtag &&
+            editingKey
+          ) {
+            const row = rows.find((item) =>
+              businessFields
+                .filter((field) => field.primary_key)
+                .every(
+                  (field) =>
+                    String(item[field.name] ?? "") === editingKey[field.name],
+                ),
+            );
+            if (row) freezeRecordMatch(recordMatch, row);
+          }
           const request = saveMutation.mutateAsync({
             mode: panelMode,
             payload,
@@ -1314,7 +1373,17 @@ export function RecordsPanel({
               if (seq !== saveSeq.current || session !== panelSession.current)
                 return;
               if (err instanceof ApiError && err.status === 412) {
-                await refreshFrozenMatch(recordMatch);
+                const row =
+                  rows.find((item) =>
+                    businessFields
+                      .filter((field) => field.primary_key)
+                      .every(
+                        (field) =>
+                          String(item[field.name] ?? "") ===
+                          String(payload[field.name] ?? ""),
+                      ),
+                  ) ?? payload;
+                await refreshFrozenMatch(recordMatch, row);
               }
               showPanelErrors(err);
             })
@@ -1354,7 +1423,8 @@ export function RecordsPanel({
           setDeleteKey("");
           const effective = parseEffective(deleteEffectiveAt, setError);
           if (effective === null) return;
-          if (!deleteMatch.current.etag) freezeMatch(deleteMatch);
+          if (!deleteMatch.current.recordEtag)
+            freezeRecordMatch(deleteMatch, row);
           api
             .deleteRecord(
               dictionary.name,
@@ -1369,7 +1439,7 @@ export function RecordsPanel({
             })
             .catch(async (err: Error) => {
               if (err instanceof ApiError && err.status === 412) {
-                await refreshFrozenMatch(deleteMatch);
+                await refreshFrozenMatch(deleteMatch, row);
               }
               setError(err.message);
             });
@@ -1417,18 +1487,19 @@ export function RecordsPanel({
           if (effective === null) return;
           void (async () => {
             try {
-              if (!bulkMatch.current.etag) freezeMatch(bulkMatch);
-              for (const row of chosen) {
+              const frozen = chosen.map((row) => ({
+                row,
+                recordEtag: recordEtagOf(row),
+              }));
+              for (const item of frozen) {
                 await api.deleteRecord(
                   dictionary.name,
-                  row,
+                  item.row,
                   "удаление",
                   effective,
-                  bulkMatch.current,
+                  { recordEtag: item.recordEtag },
                   "bulkDelete",
                 );
-                const refreshed = await dictionaryQuery.refetch();
-                bulkMatch.current = { etag: refreshed.data?.etag };
               }
               setSelectedKeys([]);
               await invalidateDictionaryQueries(queryClient, dictionary.name);
@@ -1440,7 +1511,7 @@ export function RecordsPanel({
                 /* list stays as-is if reload fails */
               }
               if (err instanceof ApiError && err.status === 412) {
-                await refreshFrozenMatch(bulkMatch);
+                await recordsQuery.refetch();
               }
               setError(
                 err instanceof Error

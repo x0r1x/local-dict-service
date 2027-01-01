@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from dict_service.domain.errors import ConflictError, NotFoundError, ValidationError
+from dict_service.domain.errors import ConflictError, DuplicateKeyError, NotFoundError, ValidationError
 from dict_service.domain.models import Dictionary
 from dict_service.domain.scd.base import ChangeSet
 from dict_service.domain.validation import assert_unique, record_key
@@ -26,7 +26,7 @@ class Scd1Strategy:
     ) -> ChangeSet:
         del effective_at, author, comment
         if any(record_key(dictionary, row) == record_key(dictionary, record) for row in rows):
-            raise ConflictError("Запись с таким первичным ключом уже существует")
+            raise DuplicateKeyError("Запись с таким первичным ключом уже существует")
         assert_unique(dictionary, rows, record)
         self.validate_invariants(dictionary, [*rows, record])
         return ChangeSet(inserts=[record], result=record)

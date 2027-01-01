@@ -216,6 +216,10 @@ class RecordingTable:
             def upsert(self, data, snapshot_properties=None):
                 return table.upsert(data, snapshot_properties=snapshot_properties)
 
+            def _stage(self, updates, requirements):
+                del updates, requirements
+                return None
+
         return _Txn()
 
     def _raise_write(self) -> None:

@@ -24,9 +24,17 @@ from dict_service.api.schemas import (
 )
 from dict_service.application.services import DictionaryService
 from dict_service.config import Settings, get_settings
-from dict_service.domain.errors import PreconditionError, PreconditionRequiredError, ValidationError
+from dict_service.domain.errors import (
+    CatalogConflictError,
+    ConflictError,
+    NotFoundError,
+    PreconditionError,
+    PreconditionRequiredError,
+    ValidationError,
+)
 from dict_service.domain.models import Dictionary, FieldSchema, Principal
 from dict_service.domain.permissions import Permission
+from dict_service.domain.record_etag import record_etag, record_etags_map
 from dict_service.domain.scd.scd2.strategy import require_zoned_moment
 
 router = APIRouter(prefix="/api/v1")
@@ -38,18 +46,76 @@ def _dictionary_etag(item: Dictionary) -> str:
     return str(item.current_snapshot_id)
 
 
+def _snapshot_etag(item: Dictionary) -> str:
+    return f'"{_dictionary_etag(item)}"'
+
+
+def _parse_if_match(if_match: str | None) -> list[str]:
+    if not if_match:
+        raise PreconditionRequiredError("Требуется заголовок If-Match с ETag текущего снимка")
+    raw = if_match.strip()
+    if raw == "*":
+        raise PreconditionError()
+    tags: list[str] = []
+    for part in raw.split(","):
+        token = part.strip()
+        if not token or token.startswith("W/") or token == "*":
+            raise PreconditionError()
+        if len(token) < 2 or token[0] != '"' or token[-1] != '"':
+            raise PreconditionError()
+        tags.append(token)
+    if not tags:
+        raise PreconditionError()
+    return tags
+
+
 def _require_match(
     service: DictionaryService, principal: Principal, name: str, if_match: str | None
 ) -> int | Literal["absent"]:
-    if not if_match:
-        raise PreconditionRequiredError("Требуется заголовок If-Match с ETag текущего снимка")
+    tags = _parse_if_match(if_match)
     current = service.get_dictionary(principal, name)
-    expected = if_match.strip().strip('"')
-    if expected != _dictionary_etag(current):
+    if _snapshot_etag(current) not in tags:
         raise PreconditionError()
     if current.current_snapshot_id is None:
         return "absent"
     return current.current_snapshot_id
+
+
+def _require_record_match(
+    service: DictionaryService,
+    principal: Principal,
+    name: str,
+    if_match: str | None,
+    key: dict[str, Any],
+) -> int | Literal["absent"] | None:
+    tags = _parse_if_match(if_match)
+    current = service.get_dictionary(principal, name)
+    snapshot = _snapshot_etag(current)
+    record = None
+    try:
+        record = service.get_record(principal, name, key)
+    except NotFoundError:
+        record = None
+    allowed = {snapshot}
+    if record is not None:
+        allowed.add(record_etag(record))
+    if not any(tag in allowed for tag in tags):
+        raise PreconditionError()
+    if record is not None and record_etag(record) in tags:
+        return None
+    if current.current_snapshot_id is None:
+        return "absent"
+    return current.current_snapshot_id
+
+
+def _retry_record_write(action):
+    last: CatalogConflictError | None = None
+    for _ in range(3):
+        try:
+            return action()
+        except CatalogConflictError as exc:
+            last = exc
+    raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from last
 
 
 async def _read_upload(file: UploadFile, limit: int) -> bytes:
@@ -191,7 +257,7 @@ def get_dictionary(
     response: Response,
 ) -> DictionaryOut:
     item = service.get_dictionary(principal, name)
-    response.headers["ETag"] = f'"{_dictionary_etag(item)}"'
+    response.headers["ETag"] = _snapshot_etag(item)
     return _dict_out(item)
 
 
@@ -225,7 +291,7 @@ def update_schema(
         comment=payload.comment,
         expected_snapshot_id=expected,
     )
-    response.headers["ETag"] = f'"{_dictionary_etag(updated)}"'
+    response.headers["ETag"] = _snapshot_etag(updated)
     return _dict_out(updated)
 
 
@@ -234,6 +300,7 @@ def list_records(
     name: str,
     principal: Annotated[Principal, Depends(require(Permission.DICT_READ))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    response: Response,
     search: str | None = None,
     sort_by: str | None = None,
     sort_dir: str = "asc",
@@ -264,11 +331,14 @@ def list_records(
         as_of_date=as_of_date,
         as_of_dttm=require_zoned_moment(as_of_dttm),
     )
+    dictionary = service.get_dictionary(principal, name)
+    response.headers["ETag"] = _snapshot_etag(dictionary)
     return RecordPageOut(
         items=page_data.items,
         total=page_data.total,
         page=page_data.page,
         page_size=page_data.page_size,
+        record_etags=record_etags_map(dictionary, page_data.items),
     )
 
 
@@ -328,9 +398,12 @@ def lookup_record(
     request: Request,
     principal: Annotated[Principal, Depends(require(Permission.DICT_READ))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    response: Response,
 ) -> dict[str, Any]:
     key = {key: value for key, value in request.query_params.items()}
-    return service.get_record(principal, name, key)
+    row = service.get_record(principal, name, key)
+    response.headers["ETag"] = record_etag(row)
+    return row
 
 
 @router.post("/dictionaries/{name}/records/bulk", summary="Bulk upsert records")
@@ -352,12 +425,16 @@ def insert_record(
     payload: RecordWrite,
     principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    response: Response,
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
-    expected = _require_match(service, principal, name, if_match)
-    return service.insert_record(
-        principal, name, payload.values, payload.comment, expected, require_zoned_moment(payload.effective_at)
+    del if_match
+    saved = service.insert_record(
+        principal, name, payload.values, payload.comment, None, require_zoned_moment(payload.effective_at)
     )
+    current = service.get_record(principal, name, payload.values)
+    response.headers["ETag"] = record_etag(current)
+    return saved
 
 
 @router.put("/dictionaries/{name}/records")
@@ -366,18 +443,25 @@ def update_record(
     payload: RecordWrite,
     principal: Annotated[Principal, Depends(require(Permission.DICT_WRITE_RECORDS))],
     service: Annotated[DictionaryService, Depends(get_service)],
+    response: Response,
     if_match: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
-    expected = _require_match(service, principal, name, if_match)
-    return service.update_record(
-        principal,
-        name,
-        payload.values,
-        payload.values,
-        payload.comment,
-        expected,
-        require_zoned_moment(payload.effective_at),
-    )
+    def write() -> dict[str, Any]:
+        expected = _require_record_match(service, principal, name, if_match, payload.values)
+        return service.update_record(
+            principal,
+            name,
+            payload.values,
+            payload.values,
+            payload.comment,
+            expected,
+            require_zoned_moment(payload.effective_at),
+        )
+
+    saved = _retry_record_write(write)
+    current = service.get_record(principal, name, payload.values)
+    response.headers["ETag"] = record_etag(current)
+    return saved
 
 
 @router.delete("/dictionaries/{name}/records", status_code=204)
@@ -388,10 +472,13 @@ def delete_record(
     service: Annotated[DictionaryService, Depends(get_service)],
     if_match: Annotated[str | None, Header()] = None,
 ) -> None:
-    expected = _require_match(service, principal, name, if_match)
-    service.delete_record(
-        principal, name, payload.values, payload.comment, expected, require_zoned_moment(payload.effective_at)
-    )
+    def write() -> None:
+        expected = _require_record_match(service, principal, name, if_match, payload.values)
+        service.delete_record(
+            principal, name, payload.values, payload.comment, expected, require_zoned_moment(payload.effective_at)
+        )
+
+    _retry_record_write(write)
 
 
 @router.post("/dictionaries/{name}/import/preview", response_model=ImportPreviewOut)

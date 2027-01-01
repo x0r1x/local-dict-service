@@ -17,9 +17,12 @@ from pyiceberg.exceptions import (
     NoSuchNamespaceError,
     NoSuchTableError,
     TableAlreadyExistsError,
+    ValidationException,
 )
 from pyiceberg.expressions import AlwaysTrue, And, BooleanExpression, EqualTo, In, Or
 from pyiceberg.schema import Schema
+from pyiceberg.table import AssertRefSnapshotId
+from pyiceberg.table.refs import MAIN_BRANCH
 from pyiceberg.types import (
     BooleanType,
     DateType,
@@ -34,7 +37,15 @@ from pyiceberg.types import (
 
 from dict_service.application.querying import apply_query
 from dict_service.config import Settings
-from dict_service.domain.errors import ConflictError, ForbiddenError, NotFoundError, PreconditionError, ValidationError
+from dict_service.domain.errors import (
+    CatalogConflictError,
+    ConflictError,
+    DuplicateKeyError,
+    ForbiddenError,
+    NotFoundError,
+    PreconditionError,
+    ValidationError,
+)
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType, RecordPage, SnapshotDiff, SnapshotInfo
 from dict_service.domain.validation import snapshot_row_key, validate_table_name
 from dict_service.infrastructure.hive_compat import patch_hive_client
@@ -190,8 +201,6 @@ def _aware(value: datetime) -> datetime:
 class IcebergDictionaryStore:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
-        self._locks: dict[str, threading.RLock] = {}
-        self._locks_guard = threading.Lock()
         self._local = threading.local()
         patch_hive_client()
         _ensure_bucket(settings)
@@ -243,21 +252,38 @@ class IcebergDictionaryStore:
             raise last_error
         raise RuntimeError("catalog retry failed")
 
-    def _lock(self, name: str) -> threading.RLock:
-        with self._locks_guard:
-            return self._locks.setdefault(name, threading.RLock())
+    @contextmanager
+    def _lock(self, name: str) -> Iterator[None]:
+        del name
+        yield
 
     @contextmanager
     def exclusive_write(self, name: str, expected_snapshot_id: int | None | str) -> Iterator[None]:
-        with self._lock(name):
-            if expected_snapshot_id == "absent":
-                if self.get_dictionary(name).current_snapshot_id is not None:
-                    raise PreconditionError()
-            elif expected_snapshot_id is not None:
-                current = self.get_dictionary(name).current_snapshot_id
-                if current != expected_snapshot_id:
-                    raise PreconditionError()
-            yield
+        if expected_snapshot_id == "absent":
+            if self.get_dictionary(name).current_snapshot_id is not None:
+                raise PreconditionError()
+        elif expected_snapshot_id is not None:
+            current = self.get_dictionary(name).current_snapshot_id
+            if current != expected_snapshot_id:
+                raise PreconditionError()
+        yield
+
+    def _disable_commit_retries(self, table: Any) -> None:
+        # Верно, пока pyiceberg==0.12.0 хранит properties обычным dict.
+        if type(table.metadata.properties) is not dict:
+            raise RuntimeError("metadata.properties должен быть обычным dict")
+        table.metadata.properties["commit.retry.num-retries"] = "0"
+
+    def _assert_base_snapshot(self, txn: Any, table: Any) -> None:
+        current = table.current_snapshot()
+        snapshot_id = current.snapshot_id if current is not None else None
+        txn._stage((), (AssertRefSnapshotId.model_validate({"ref": MAIN_BRANCH, "snapshot-id": snapshot_id}),))
+
+    def _business_key_taken(self, name: str, dictionary: Dictionary, key: dict[str, Any]) -> bool:
+        rows = self._rows(name, row_filter=_key_filter(dictionary, key))
+        if dictionary.historized:
+            return any(row.get("is_current") for row in rows)
+        return bool(rows)
 
     def list_allowed_schemas(self) -> list[str]:
         names: list[str] = []
@@ -327,10 +353,12 @@ class IcebergDictionaryStore:
         _schema, table = self._find_table(name)
         return table
 
-    def _write(self, action):
+    def _write(self, action, *, catalog_conflict: bool = False):
         try:
             return self._retry_catalog(action)
-        except CommitFailedException as exc:
+        except (CommitFailedException, ValidationException) as exc:
+            if catalog_conflict:
+                raise CatalogConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
             raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from exc
         except ForbiddenError:
             raise
@@ -912,8 +940,8 @@ class IcebergDictionaryStore:
             table = self._load(name)
             dictionary = self._to_dictionary(name, table)
             key = {field.name: record.get(field.name) for field in dictionary.fields if field.primary_key}
-            if self._rows(name, row_filter=_key_filter(dictionary, key)):
-                raise ConflictError("Запись с таким первичным ключом уже существует")
+            if self._business_key_taken(name, dictionary, key):
+                raise DuplicateKeyError("Запись с таким первичным ключом уже существует")
             visible = _visible_props(author, comment, "append")
 
             def commit() -> None:
@@ -946,7 +974,7 @@ class IcebergDictionaryStore:
                     txn.delete(predicate, snapshot_properties={"dict.service": "true"})
                     txn.append(self._arrow(dictionary, [record]), snapshot_properties=visible)
 
-            self._write(commit)
+            self._write(commit, catalog_conflict=True)
             return record
 
     def delete_record(self, name: str, key: dict[str, Any], *, author: str, comment: str) -> None:
@@ -957,7 +985,8 @@ class IcebergDictionaryStore:
             if not self._rows(name, row_filter=predicate):
                 raise NotFoundError("Запись не найдена")
             self._write(
-                lambda: table.delete(predicate, snapshot_properties=_visible_props(author, comment, "delete"))
+                lambda: table.delete(predicate, snapshot_properties=_visible_props(author, comment, "delete")),
+                catalog_conflict=True,
             )
             if self._rows(name, row_filter=predicate):
                 raise ConflictError("Запись не была удалена")
@@ -985,8 +1014,51 @@ class IcebergDictionaryStore:
                         else:
                             txn.append(self._arrow(dictionary, payload), snapshot_properties=props)  # type: ignore[arg-type]
 
-            self._write(commit)
+            insert_only = (
+                change_set.replace_all is None
+                and not change_set.updates
+                and not change_set.deletes
+                and bool(change_set.inserts)
+            )
+            if insert_only:
+                self._commit_insert(name, dictionary, change_set.inserts, author, comment)
+            else:
+                self._write(commit, catalog_conflict=True)
             return len(change_set.inserts) + len(change_set.updates) + len(change_set.deletes)
+
+    def _commit_insert(
+        self,
+        name: str,
+        dictionary: Dictionary,
+        records: list[dict[str, Any]],
+        author: str,
+        comment: str,
+    ) -> None:
+        visible = _visible_props(author, comment, "append")
+        last_error: Exception | None = None
+        for _ in range(3):
+            table = self._load(name)
+            self._disable_commit_retries(table)
+            for record in records:
+                key = {field.name: record.get(field.name) for field in dictionary.fields if field.primary_key}
+                if self._business_key_taken(name, dictionary, key):
+                    raise DuplicateKeyError("Запись с таким первичным ключом уже существует")
+
+            def commit(table=table) -> None:
+                with table.transaction() as txn:
+                    self._assert_base_snapshot(txn, table)
+                    txn.append(self._arrow(dictionary, records), snapshot_properties=visible)
+
+            try:
+                self._write(commit, catalog_conflict=True)
+                return
+            except CatalogConflictError as exc:
+                last_error = exc
+                for record in records:
+                    key = {field.name: record.get(field.name) for field in dictionary.fields if field.primary_key}
+                    if self._business_key_taken(name, dictionary, key):
+                        raise DuplicateKeyError("Запись с таким первичным ключом уже существует") from exc
+        raise ConflictError("Конфликт параллельной записи в таблицу Iceberg") from last_error
 
     def _changeset_steps(
         self, dictionary: Dictionary, change_set: object

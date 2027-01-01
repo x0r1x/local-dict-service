@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dict_service.domain.errors import ConflictError, NotFoundError, ValidationError, field_error
+from dict_service.domain.errors import ConflictError, DuplicateKeyError, NotFoundError, ValidationError, field_error
 from dict_service.domain.models import Dictionary, FieldSchema, FieldType
 from dict_service.domain.scd.base import ChangeSet, ValidityInterval
 from dict_service.domain.validation import assert_unique, record_key
@@ -189,6 +189,8 @@ class Scd2Strategy:
         comment: str,
     ) -> ChangeSet:
         visible = self.read_as_of(dictionary, rows, effective_at)
+        if any(record_key(dictionary, row) == record_key(dictionary, record) for row in visible):
+            raise DuplicateKeyError("Запись с таким первичным ключом уже существует")
         assert_unique(dictionary, visible, record)
         created = self._insert_row(dictionary, rows, record, effective_at, author, comment)
         self.validate_invariants(dictionary, [*rows, created])

@@ -26,38 +26,30 @@ function isLogoutFinalUrl(url: URL) {
   return url.pathname.includes("/protocol/openid-connect/auth");
 }
 
-async function logoutRedirectPending(page: Page) {
+async function waitForLogoutFinalUrl(page: Page) {
   const href = page.url();
   if (
     href.includes("/protocol/openid-connect/logout") ||
-    href.includes("/protocol/openid-connect/auth")
+    href.includes("/protocol/openid-connect/auth") ||
+    href.includes("#logout")
   ) {
-    return true;
+    await page.waitForURL(isLogoutFinalUrl);
+    return;
   }
-  if (!href.startsWith("http://") && !href.startsWith("https://")) return false;
+  if (!href.startsWith("http://") && !href.startsWith("https://")) return;
   try {
-    const logoutStarted = await page.evaluate(() =>
-      performance
-        .getEntriesByType("resource")
-        .some((entry) =>
-          entry.name.includes("/protocol/openid-connect/logout"),
-        ),
-    );
-    if (logoutStarted) return true;
-    const onApp = !new URL(href).pathname.includes("/protocol/openid-connect/");
-    if (!onApp) return false;
     const shell = await page.getByTestId("app-shell").count();
     const username = await page.locator("#username").count();
-    return shell === 0 && username === 0;
+    if (shell === 0 && username === 0) {
+      await page.waitForURL(isLogoutFinalUrl);
+    }
   } catch {
-    return true;
+    await page.waitForURL(isLogoutFinalUrl);
   }
 }
 
 export async function login(page: Page, username: string, password: string) {
-  if (await logoutRedirectPending(page)) {
-    await page.waitForURL(isLogoutFinalUrl);
-  }
+  await waitForLogoutFinalUrl(page);
   await page.context().clearCookies();
   await page.goto("/");
   await page.locator("#username").fill(username);

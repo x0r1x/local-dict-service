@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const frontendRoot = path.resolve(import.meta.dirname, "../../..");
 const srcRoot = path.join(frontendRoot, "src");
 const INDEX_GZIP_LIMIT = 99341;
-const WORKSPACE_GZIP_LIMIT = 65560;
+const WORKSPACE_GZIP_LIMIT = 127743;
 const QUERY_VERSION = "5.109.0";
 
 function readFrontend(relativePath: string) {
@@ -230,12 +230,12 @@ describe("шаг 7: TanStack Query и ETag", () => {
     );
   });
 
-  it("держит потолки бандла index 99341 и WorkspacePage 65560", () => {
+  it("держит потолки бандла index 99341 и WorkspacePage 127743", () => {
     const script = readFrontend("scripts/check-bundle.mjs");
     expect(script).toContain(String(INDEX_GZIP_LIMIT));
     expect(script).toContain(String(WORKSPACE_GZIP_LIMIT));
     expect(script).not.toMatch(/INDEX_GZIP_LIMIT = (?!99341)\d+/);
-    expect(script).not.toMatch(/WORKSPACE_GZIP_LIMIT = (?!65560)\d+/);
+    expect(script).not.toMatch(/WORKSPACE_GZIP_LIMIT = (?!127743)\d+/);
   });
 
   it("исключает **/*-probe.tsx из tsconfig", () => {

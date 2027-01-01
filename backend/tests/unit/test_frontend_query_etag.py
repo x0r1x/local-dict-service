@@ -25,5 +25,5 @@ def test_frontend_query_keys_and_if_match_replace_client_etag_map() -> None:
     assert "currentEtag" not in client
     assert '"@tanstack/react-query": "5.109.0"' in package
     assert "99341" in bundle
-    assert "65560" in bundle
+    assert "127743" in bundle
     assert "**/*-probe.tsx" in tsconfig

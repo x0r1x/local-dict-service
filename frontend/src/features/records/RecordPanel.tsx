@@ -102,6 +102,7 @@ export function RecordPanel({
     const first = fields.find((field) => !(lockKey && field.primary_key));
     if (!first) return;
     const timer = window.setTimeout(() => {
+      if (summaryRef.current) return;
       document.getElementById(`field-${first.name}`)?.focus();
     }, 0);
     return () => window.clearTimeout(timer);

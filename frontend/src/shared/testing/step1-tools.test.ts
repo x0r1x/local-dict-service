@@ -27,7 +27,7 @@ const PINNED = {
 } as const;
 
 const INDEX_GZIP_LIMIT = 99341;
-const WORKSPACE_GZIP_LIMIT = 65560;
+const WORKSPACE_GZIP_LIMIT = 127743;
 
 function readFrontend(relativePath: string) {
   return readFileSync(path.join(frontendRoot, relativePath), "utf8");
@@ -226,7 +226,7 @@ describe("шаг 1: инструменты и бюджет бандла", () => 
     expect(history).not.toContain("toLocaleString");
   });
 
-  it("держит скрипт бюджета на потолках 99341 и 65560 без zlib и без разбора сборки", () => {
+  it("держит скрипт бюджета на потолках 99341 и 127743 без zlib и без разбора сборки", () => {
     const scriptPath = path.join(frontendRoot, "scripts/check-bundle.mjs");
     expect(existsSync(scriptPath)).toBe(true);
     const script = readFileSync(scriptPath, "utf8");

@@ -86,6 +86,31 @@ async function rollbackIfMoved(name: string, snapshotId: string) {
   expect(response.ok).toBeTruthy();
 }
 
+async function serveBackendKeysOnly(page: Page, name: string) {
+  await page.route(
+    `**/api/v1/dictionaries/${name}/records?**`,
+    async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const body = (await response.json()) as RecordListBody;
+      const record_keys = body.items.map((_, index) => `backend-key-${index}`);
+      const record_etags: Record<string, string> = {};
+      body.items.forEach((_, index) => {
+        const source = body.record_keys?.[index];
+        const etag = source ? body.record_etags?.[source] : undefined;
+        if (etag) record_etags[record_keys[index]] = etag;
+      });
+      await route.fulfill({
+        response,
+        json: { ...body, record_keys, record_etags },
+      });
+    },
+  );
+}
+
 async function saveEditedTitle(
   page: Page,
   field: "name" | "title",
@@ -105,6 +130,7 @@ test("правка SCD1 сохраняется с ETag записи", async ({ p
   await login(page, "admin", "admin");
   const name = uniqueName("ui_etag_scd1");
   await createDictionary(page, { name, historized: false });
+  await serveBackendKeysOnly(page, name);
   await openCreatePanel(page);
   await page.getByTestId("field-code").fill("S-1");
   await page.getByTestId("field-name").fill("Первая");
@@ -123,6 +149,7 @@ test("правка демо-справочника Товары сохраняе
   await login(page, "admin", "admin");
   const snapshotId = await currentSnapshotId("products");
   try {
+    await serveBackendKeysOnly(page, "products");
     await openDictionary(page, "products");
     await expect(page.getByTestId("records-table")).toContainText("Ставка 4");
     const body = await listRecords("products");
@@ -155,6 +182,8 @@ test("параллельная правка Товары показывает 41
   try {
     await login(first, "admin", "admin");
     await login(second, "admin", "admin");
+    await serveBackendKeysOnly(first, "products");
+    await serveBackendKeysOnly(second, "products");
     await openDictionary(first, "products");
     await openDictionary(second, "products");
     await expect(first.getByTestId("records-table")).toContainText("Ставка 4");

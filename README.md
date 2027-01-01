@@ -30,7 +30,9 @@ docker compose up --build
 - Swagger: http://localhost:8080/api/v1/docs
 - Keycloak: http://localhost:8081
 - MinIO API: http://localhost:9000
-- Hive Metastore: localhost:9083
+- Hive Metastore: localhost:9083 (на стенде каталог во встроенном Derby)
+
+На стенде Hive Metastore хранит каталог во встроенном Derby контейнера. В проде сервис подключается к внешнему HMS заказчика через `HIVE_URI`; отдельной СУБД HMS в поставке нет.
 
 Демо-пользователи Keycloak:
 
@@ -119,7 +121,7 @@ uv run mypy
 
 Интеграционные тесты требуют поднятых MinIO и Hive Metastore.
 
-Сквозной тест сам поднимает отдельный compose-стек `dict-e2e` (Postgres, MinIO, Hive Metastore, Keycloak и приложение из Dockerfile), ждёт `/api/v1/ready` и удаляет стек после прогона. Порты: API `18080`, Keycloak `18081`, MinIO `19000`, Hive `19083`. Нужны Docker и Docker Compose. Токены берутся у Keycloak: password grant только у тестового клиента `dict-e2e`, плюс client credentials клиента `dict-etl`.
+Сквозной тест сам поднимает отдельный compose-стек `dict-e2e` (MinIO, Hive Metastore на Derby, Keycloak и приложение из Dockerfile), ждёт `/api/v1/ready` и удаляет стек после прогона. Порты: API `18080`, Keycloak `18081`, MinIO `19000`, Hive `19083`. Нужны Docker и Docker Compose. Токены берутся у Keycloak: password grant только у тестового клиента `dict-e2e`, плюс client credentials клиента `dict-etl`.
 
 ## Ограничения MVP
 

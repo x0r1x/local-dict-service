@@ -213,8 +213,8 @@ describe("PR3: сохранение SCD2 с микросекундами", () =>
             total: 1,
             page: 1,
             page_size: 10,
-            record_keys: [FULL_US_KEY],
-            record_etags: { [FULL_US_KEY]: '"rec-us"' },
+            record_keys: ["backend-key-us"],
+            record_etags: { "backend-key-us": '"rec-us"' },
           });
         }
         if (
@@ -486,8 +486,8 @@ describe("PR3: сохранение SCD2 с микросекундами", () =>
             total: 1,
             page: 1,
             page_size: 10,
-            record_keys: [FULL_US_KEY],
-            record_etags: { [FULL_US_KEY]: '"rec-us"' },
+            record_keys: ["backend-key-us"],
+            record_etags: { "backend-key-us": '"rec-us"' },
           });
         }
         if (

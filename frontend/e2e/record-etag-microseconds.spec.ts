@@ -158,6 +158,10 @@ test("параллельная правка Товары показывает 41
     await openDictionary(first, "products");
     await openDictionary(second, "products");
     await expect(first.getByTestId("records-table")).toContainText("Ставка 4");
+    const body = await listRecords("products");
+    const key = body.record_keys?.find((item) => item.includes("A-1"));
+    expect(body.record_keys, "backend отдаёт канонические ключи").toBeTruthy();
+    expect(key).toMatch(/123456/);
     await clickRowAction(first, "record-edit");
     await clickRowAction(second, "record-edit");
     await first.getByTestId("field-title").fill("Ставка 4-A");

@@ -113,10 +113,30 @@ export async function openCatalog(page: Page) {
   await expect(search).toBeVisible();
 }
 
+export function dictionaryRecordsPath(schema: string, name: string) {
+  return `/dictionaries/${schema}/${name}/records`;
+}
+
+export async function expectDictionaryTab(
+  page: Page,
+  name: string,
+  tab: "records" | "schema" | "import" | "history" = "records",
+) {
+  await expect(page).toHaveURL(
+    new RegExp(`/dictionaries/[^/?#]+/${name}/${tab}(?:[?#]|$)`),
+  );
+}
+
 export async function openDictionary(page: Page, name: string) {
   await openCatalog(page);
-  await page.getByTestId(`dict-link-${name}`).click();
+  const link = page.getByTestId(`dict-link-${name}`);
+  await expect(link).toHaveAttribute(
+    "href",
+    new RegExp(`/dictionaries/[^/?#]+/${name}/records$`),
+  );
+  await link.click();
   await expect(page.getByTestId("records-table")).toBeVisible();
+  await expectDictionaryTab(page, name, "records");
 }
 
 export function uniqueName(prefix: string) {

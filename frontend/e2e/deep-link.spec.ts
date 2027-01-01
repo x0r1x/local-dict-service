@@ -178,9 +178,18 @@ test("якорь #field-qty не меняет вкладку и search", async (
   await login(page, "admin", "admin");
   const name = uniqueName("ui_deeplink");
   await createDictionary(page, { name, historized: false, fields: "typed" });
+  await page.getByTestId("record-search").fill("a");
+  await page.getByTestId("apply-filters").click();
+  await expect(page).toHaveURL(/[?&]q=a(?:&|$)/);
   await page.getByTestId("add-record").click();
   await expect(page.getByTestId("record-panel")).toBeVisible();
+  await page.getByTestId("field-code").fill("A-1");
+  await page.getByTestId("field-name").fill("Альфа");
+  await page.getByTestId("field-qty").fill("abc");
   await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("field-qty-error")).toContainText(
+    "целое число",
+  );
   const summaryLink = page.locator('a[href="#field-qty"]');
   await expect(summaryLink).toBeVisible();
   const before = new URL(page.url());

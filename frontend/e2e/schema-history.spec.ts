@@ -156,7 +156,7 @@ test("обрыв сохранения схемы SCD2 и отказ для ре�
   await page.getByTestId("user-menu").click();
   await page.getByTestId("logout").click();
   await page.waitForURL(/\/realms\/[^/]+\/protocol\/openid-connect\/auth/);
-  await expect(page.locator("#username")).toBeVisible();
+  await expect(page.getByLabel("username")).toBeVisible();
   await login(page, "editor", "editor");
   await openDictionary(page, name);
   await page.getByTestId("tab-schema").click();

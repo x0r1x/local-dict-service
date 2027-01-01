@@ -26,14 +26,14 @@ const keycloakAuthUrl = /\/realms\/[^/]+\/protocol\/openid-connect\/auth/;
 
 export async function expectKeycloakLoginForm(page: Page) {
   await page.waitForURL(keycloakAuthUrl);
-  await expect(page.locator("#username")).toBeVisible();
+  await expect(page.getByLabel("username")).toBeVisible();
 }
 
 export async function login(page: Page, username: string, password: string) {
   await page.context().clearCookies();
   await page.goto("/");
   await page.waitForURL(keycloakAuthUrl);
-  await page.locator("#username").fill(username);
+  await page.getByLabel("username").fill(username);
   await page.locator("#password").fill(password);
   await page.locator("#kc-login").click();
   await expect(page.getByTestId("app-shell")).toBeVisible();

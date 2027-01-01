@@ -13,11 +13,12 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
-        // Query в общий vendor-чанк, не в WorkspacePage и не в index.
+        // Query и Router в общий vendor-чанк, не в WorkspacePage и не в index.
         manualChunks(id) {
           if (
             id.includes("@tanstack/react-query") ||
-            id.includes("@tanstack/query-core")
+            id.includes("@tanstack/query-core") ||
+            id.includes("react-router")
           ) {
             return "vendor";
           }

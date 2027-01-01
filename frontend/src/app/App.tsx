@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { BrowserRouter } from "react-router";
 import { initAuth, loadMe, logout } from "@/shared/auth/session";
 import type { Me } from "@/shared/api/types";
 import { Toaster } from "@/shared/ui/sonner";
 
-const WorkspacePage = lazy(() =>
-  import("@/pages/WorkspacePage").then((module) => ({
-    default: module.WorkspacePage,
+const AppRouter = lazy(() =>
+  import("@/app/router").then((module) => ({
+    default: module.AppRouter,
   })),
 );
 
@@ -58,9 +59,11 @@ export function App() {
           </div>
         </div>
       ) : (
-        <Suspense fallback={<div className="p-6">Загрузка…</div>}>
-          <WorkspacePage me={me} onLogout={() => logout()} />
-        </Suspense>
+        <BrowserRouter>
+          <Suspense fallback={<div className="p-6">Загрузка…</div>}>
+            <AppRouter me={me} onLogout={() => logout()} />
+          </Suspense>
+        </BrowserRouter>
       )}
     </>
   );

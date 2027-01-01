@@ -106,7 +106,7 @@ describe("шаг 2: границы слоёв", () => {
     expect(entity).toContain("export const emptyField");
     expect(entity).toMatch(/@\/shared\/api\/types/);
 
-    const workspace = readFrontend("src/pages/WorkspacePage.tsx");
+    const workspace = readFrontend("src/pages/workspace/WorkspacePage.tsx");
     expect(workspace).not.toMatch(/export const emptyField/);
     expect(workspace).not.toMatch(/export \{[^}]*emptyField/);
   });
@@ -175,7 +175,7 @@ describe("шаг 2: границы слоёв", () => {
     const probe = writeProbe(
       "src/features/schema/step2-pages-probe.tsx",
       [
-        'import { WorkspacePage } from "@/pages/WorkspacePage";',
+        'import { WorkspacePage } from "@/pages/workspace/WorkspacePage";',
         "",
         "export function Step2PagesProbe() {",
         "  return WorkspacePage.name;",

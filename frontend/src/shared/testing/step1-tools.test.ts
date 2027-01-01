@@ -129,7 +129,7 @@ describe("шаг 1: инструменты и бюджет бандла", () => 
       writeFileSync(
         path.join(sandbox, "src/features/schema/step2-pages-probe.tsx"),
         [
-          'import { WorkspacePage } from "@/pages/WorkspacePage";',
+          'import { WorkspacePage } from "@/pages/workspace/WorkspacePage";',
           "",
           "export function Step2PagesProbe() {",
           "  return WorkspacePage.name;",
@@ -143,7 +143,7 @@ describe("шаг 1: инструменты и бюджет бандла", () => 
         { cwd: sandbox, encoding: "utf8" },
       );
       expect(listed.status, listed.stderr || listed.stdout).toBe(0);
-      expect(listed.stdout).toContain("src/pages/WorkspacePage.tsx");
+      expect(listed.stdout).toContain("src/pages/workspace/WorkspacePage.tsx");
       expect(listed.stdout).not.toContain("step2-pages-probe.tsx");
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
@@ -212,7 +212,7 @@ describe("шаг 1: инструменты и бюджет бандла", () => 
   });
 
   it("снимает классы theme-ops и theme-dark с корня и сохраняет testid тем", () => {
-    const workspace = readFrontend("src/pages/WorkspacePage.tsx");
+    const workspace = readFrontend("src/pages/workspace/WorkspacePage.tsx");
     const header = readFrontend("src/features/shell/AppHeader.tsx");
     expect(workspace).not.toMatch(/theme-ops|theme-dark/);
     expect(header).toContain('data-testid="theme-ops"');

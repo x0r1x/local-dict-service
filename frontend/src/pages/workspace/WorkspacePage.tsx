@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Navigate, Outlet, useNavigate, useParams } from "react-router";
 import { fetchDictionaries } from "@/entities/dictionary/api";
 import { queryKeys } from "@/shared/api/queryKeys";
 import type { Me } from "@/shared/api/types";
@@ -29,7 +30,8 @@ export function WorkspacePage({
   onLogout: () => void | Promise<void>;
 }) {
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const { schema: pathSchema, name: pathName } = useParams();
   const [creating, setCreating] = useState(false);
   const dictionariesQuery = useQuery({
     queryKey: queryKeys.dictionaries(),
@@ -90,10 +92,13 @@ export function WorkspacePage({
     return () => window.removeEventListener("keydown", onKey);
   }, [catalogOpen]);
 
-  const currentName = selected ?? items[0]?.name ?? null;
+  const currentName = pathName ?? items[0]?.name ?? null;
   const current = useMemo(
     () => items.find((item) => item.name === currentName) || null,
     [items, currentName],
+  );
+  const schemaMismatch = Boolean(
+    current && pathSchema && current.schema !== pathSchema,
   );
 
   function chooseTheme(next: "ops" | "dark") {
@@ -109,8 +114,19 @@ export function WorkspacePage({
 
   const crumb = creating
     ? "Новый справочник"
-    : current?.title || current?.name || "Каталог";
+    : schemaMismatch
+      ? "Справочник не найден"
+      : current?.title || current?.name || "Каталог";
   const catalogOverlay = catalogOpen && narrow;
+
+  if (!pathName && !creating && items[0] && dictionariesQuery.isSuccess) {
+    return (
+      <Navigate
+        to={`/dictionaries/${items[0].schema}/${items[0].name}/records`}
+        replace
+      />
+    );
+  }
 
   return (
     <div
@@ -145,14 +161,13 @@ export function WorkspacePage({
             favorites={favorites}
             me={me}
             onQuery={setCatalogQuery}
-            onSelect={(name) => {
-              setSelected(name);
+            onSelect={() => {
               setCreating(false);
               setCatalogOpen(false);
             }}
             onFavorite={(name) => {
-              setFavorites((current) => {
-                const next = toggleFavorite(current, name);
+              setFavorites((currentFavorites) => {
+                const next = toggleFavorite(currentFavorites, name);
                 writeFavorites(me.username, next);
                 return next;
               });
@@ -181,10 +196,25 @@ export function WorkspacePage({
                 onCreated={async (name) => {
                   setCreating(false);
                   await reload();
-                  setSelected(name);
+                  const created = (
+                    queryClient.getQueryData<typeof items>(
+                      queryKeys.dictionaries(),
+                    ) ?? []
+                  ).find((item) => item.name === name);
+                  if (created) {
+                    navigate(
+                      `/dictionaries/${created.schema}/${created.name}/records`,
+                    );
+                  }
                 }}
               />
             </Suspense>
+          ) : schemaMismatch ? (
+            <div className="rounded-xl bg-card p-4 ring-1 ring-foreground/10">
+              <h2 className="text-2xl font-semibold tracking-tight">
+                Справочник не найден
+              </h2>
+            </div>
           ) : current ? (
             <DictionaryDetail dictionary={current} me={me} onChanged={reload} />
           ) : (
@@ -201,6 +231,7 @@ export function WorkspacePage({
         timeZone={timeZone}
         refreshedAt={refreshedAt || "—"}
       />
+      <Outlet />
     </div>
   );
 }

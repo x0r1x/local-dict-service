@@ -1,8 +1,7 @@
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from dict_service.api.errors import register_error_handlers
 from dict_service.api.routes import router
@@ -140,7 +139,15 @@ def create_app(
         response.headers["Referrer-Policy"] = "same-origin"
         return response
 
+    @app.api_route(
+        "/api/{rest:path}",
+        methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+        include_in_schema=False,
+    )
+    async def api_missing(rest: str) -> None:
+        raise HTTPException(status_code=404, detail="Not Found")
+
     static_dir = Path(settings.static_dir) if settings.static_dir else None
     if static_dir and static_dir.exists():
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="ui")
+        app.frontend("/", directory=static_dir, fallback="index.html")
     return app

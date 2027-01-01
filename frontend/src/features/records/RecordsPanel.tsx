@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
 import { fetchRecordHistory, fetchRecords } from "@/entities/record/api";
@@ -95,25 +96,44 @@ export function RecordsPanel({
   createRequest?: number;
   onCreateHandled?: () => void;
 }) {
-  const [search, setSearch] = useState("");
-  const [filterField, setFilterField] = useState(
-    dictionary.fields[0]?.name || "",
+  const defaultField = dictionary.fields[0]?.name || "";
+  const [searchParams, setSearchParams] = useSearchParams();
+  const appliedSearch = searchParams.get("q") ?? "";
+  const appliedFilterField = searchParams.get("filter_field") || defaultField;
+  const appliedFilterValue = searchParams.get("filter_value") ?? "";
+  const sortBy = searchParams.get("sort") || defaultField;
+  const sortDir = searchParams.get("dir") === "desc" ? "desc" : "asc";
+  const page = Math.max(
+    1,
+    Number.parseInt(searchParams.get("page") || "1", 10) || 1,
   );
-  const [filterValue, setFilterValue] = useState("");
-  const [sortBy, setSortBy] = useState(dictionary.fields[0]?.name || "");
-  const [sortDir, setSortDir] = useState("asc");
-  const [page, setPage] = useState(1);
-  const [appliedSearch, setAppliedSearch] = useState("");
-  const [appliedFilterField, setAppliedFilterField] = useState(
-    dictionary.fields[0]?.name || "",
-  );
-  const [appliedFilterValue, setAppliedFilterValue] = useState("");
+  const asOfDateParam = searchParams.get("as_of_date") ?? "";
+  const asOfDttmParam = searchParams.get("as_of_dttm") ?? "";
+  const [search, setSearch] = useState(appliedSearch);
+  const [filterField, setFilterField] = useState(appliedFilterField);
+  const [filterValue, setFilterValue] = useState(appliedFilterValue);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [effectiveAt, setEffectiveAt] = useState("");
-  const [asOfMode, setAsOfMode] = useState<"date" | "datetime">("date");
-  const [asOfDate, setAsOfDate] = useState("");
-  const [asOfDttm, setAsOfDttm] = useState("");
+  const [asOfMode, setAsOfMode] = useState<"date" | "datetime">(
+    asOfDttmParam ? "datetime" : "date",
+  );
+  const [asOfDate, setAsOfDate] = useState(asOfDateParam);
+  const [asOfDttm, setAsOfDttm] = useState(asOfDttmParam);
+  const [urlSlice, setUrlSlice] = useState(
+    `${appliedSearch}\0${appliedFilterField}\0${appliedFilterValue}\0${asOfDateParam}\0${asOfDttmParam}`,
+  );
+  const nextUrlSlice = `${appliedSearch}\0${appliedFilterField}\0${appliedFilterValue}\0${asOfDateParam}\0${asOfDttmParam}`;
+  if (urlSlice !== nextUrlSlice) {
+    setUrlSlice(nextUrlSlice);
+    setSearch(appliedSearch);
+    setFilterField(appliedFilterField);
+    setFilterValue(appliedFilterValue);
+    setAsOfDate(asOfDateParam);
+    setAsOfDttm(asOfDttmParam);
+    if (asOfDttmParam) setAsOfMode("datetime");
+    else if (asOfDateParam) setAsOfMode("date");
+  }
   const [historyMode, setHistoryMode] = useState<"version" | "day">("version");
   const [historyRequestMode, setHistoryRequestMode] = useState<
     "version" | "day"
@@ -605,26 +625,44 @@ export function RecordsPanel({
     }
   }
 
+  function patchSearch(mutate: (next: URLSearchParams) => void) {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      mutate(next);
+      return next;
+    });
+  }
+
+  function writeAppliedSlice(nextPage: number) {
+    patchSearch((next) => {
+      if (search) next.set("q", search);
+      else next.delete("q");
+      if (filterValue) {
+        next.set("filter_field", filterField);
+        next.set("filter_value", filterValue);
+      } else {
+        next.delete("filter_field");
+        next.delete("filter_value");
+      }
+      if (nextPage > 1) next.set("page", String(nextPage));
+      else next.delete("page");
+    });
+  }
+
   function applyFilters() {
     const unchanged =
       appliedSearch === search &&
       appliedFilterField === filterField &&
       appliedFilterValue === filterValue &&
       page === 1;
-    setAppliedSearch(search);
-    setAppliedFilterField(filterField);
-    setAppliedFilterValue(filterValue);
-    setPage(1);
+    writeAppliedSlice(1);
     setSelectedKeys([]);
     setOpenActions(null);
     if (unchanged) void recordsQuery.refetch();
   }
 
   function goToPage(next: number) {
-    setAppliedSearch(search);
-    setAppliedFilterField(filterField);
-    setAppliedFilterValue(filterValue);
-    setPage(next);
+    writeAppliedSlice(next);
     setSelectedKeys([]);
     setOpenActions(null);
   }
@@ -690,24 +728,32 @@ export function RecordsPanel({
   }, [panelOpen]);
 
   function sortByColumn(name: string) {
-    setAppliedSearch(search);
-    setAppliedFilterField(filterField);
-    setAppliedFilterValue(filterValue);
-    if (sortBy === name)
-      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
-    else {
-      setSortBy(name);
-      setSortDir("asc");
-    }
-    setPage(1);
+    const nextDir = sortBy === name && sortDir === "asc" ? "desc" : "asc";
+    patchSearch((next) => {
+      if (search) next.set("q", search);
+      else next.delete("q");
+      if (filterValue) {
+        next.set("filter_field", filterField);
+        next.set("filter_value", filterValue);
+      } else {
+        next.delete("filter_field");
+        next.delete("filter_value");
+      }
+      next.set("sort", name);
+      next.set("dir", nextDir);
+      next.delete("page");
+    });
   }
 
   function resetSearch() {
     setSearch("");
     setFilterValue("");
-    setAppliedSearch("");
-    setAppliedFilterValue("");
-    setPage(1);
+    patchSearch((next) => {
+      next.delete("q");
+      next.delete("filter_field");
+      next.delete("filter_value");
+      next.delete("page");
+    });
   }
 
   return (
@@ -757,9 +803,14 @@ export function RecordsPanel({
               <FieldSelect
                 testId="as-of-mode"
                 value={asOfMode}
-                onValueChange={(value) =>
-                  setAsOfMode(value as "date" | "datetime")
-                }
+                onValueChange={(value) => {
+                  const mode = value as "date" | "datetime";
+                  setAsOfMode(mode);
+                  patchSearch((next) => {
+                    if (mode === "date") next.delete("as_of_dttm");
+                    else next.delete("as_of_date");
+                  });
+                }}
                 options={[
                   { value: "date", label: "Дата, конец дня" },
                   { value: "datetime", label: `Дата и время (${timeZone})` },
@@ -771,7 +822,14 @@ export function RecordsPanel({
                   <DateField
                     testId="as-of-date"
                     value={asOfDate}
-                    onChange={setAsOfDate}
+                    onChange={(value) => {
+                      setAsOfDate(value);
+                      patchSearch((next) => {
+                        if (value) next.set("as_of_date", value);
+                        else next.delete("as_of_date");
+                        next.delete("as_of_dttm");
+                      });
+                    }}
                   />
                 </label>
               ) : (
@@ -781,7 +839,14 @@ export function RecordsPanel({
                     testId="as-of-dttm"
                     timeZone={timeZone}
                     value={asOfDttm}
-                    onChange={setAsOfDttm}
+                    onChange={(value) => {
+                      setAsOfDttm(value);
+                      patchSearch((next) => {
+                        if (value) next.set("as_of_dttm", value);
+                        else next.delete("as_of_dttm");
+                        next.delete("as_of_date");
+                      });
+                    }}
                   />
                 </label>
               )}

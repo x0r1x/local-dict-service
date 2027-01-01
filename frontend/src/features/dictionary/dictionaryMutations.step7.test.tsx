@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DictionaryDetail } from "@/features/dictionary/DictionaryDetail";
 import { api } from "@/shared/api/client";
@@ -102,9 +103,11 @@ async function renderDetail(ui: ReactElement) {
       },
     });
     wrapper = ({ children }) => (
-      <query.QueryClientProvider client={client}>
-        {children}
-      </query.QueryClientProvider>
+      <MemoryRouter initialEntries={["/dictionaries/dicts/countries/records"]}>
+        <query.QueryClientProvider client={client}>
+          {children}
+        </query.QueryClientProvider>
+      </MemoryRouter>
     );
   } catch {
     wrapper = undefined;

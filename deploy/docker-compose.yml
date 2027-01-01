@@ -1,23 +1,4 @@
 services:
-  postgres:
-    image: postgres:16.6
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${HIVE_DB_NAME:-metastore_db}
-      POSTGRES_USER: ${HIVE_DB_USER:-hive}
-      POSTGRES_PASSWORD: ${HIVE_DB_PASSWORD:-hive}
-    volumes:
-      - hive-db:/var/lib/postgresql/data
-    ports:
-      - "127.0.0.1:5432:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${HIVE_DB_USER:-hive} -d ${HIVE_DB_NAME:-metastore_db}"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    networks:
-      - dictnet
-
   minio:
     # Official MinIO community images were withdrawn in 2026; Chainguard publishes a maintained MinIO build.
     image: cgr.dev/chainguard/minio@sha256:e8f093ed06f689c29bc6eb714971b0ccbf9134b564a8dea129df3d7acfad55ab
@@ -64,24 +45,20 @@ services:
       context: ./hive
     restart: unless-stopped
     depends_on:
-      postgres:
-        condition: service_healthy
       minio-init:
         condition: service_completed_successfully
     environment:
       SERVICE_NAME: metastore
-      DB_DRIVER: postgres
       S3_ENDPOINT: http://minio:9000
       S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
       S3_BUCKET: ${S3_BUCKET:-warehouse}
       SERVICE_OPTS: >-
         -Xmx1G
-        -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
-        -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://postgres:5432/${HIVE_DB_NAME:-metastore_db}
-        -Djavax.jdo.option.ConnectionUserName=${HIVE_DB_USER:-hive}
-        -Djavax.jdo.option.ConnectionPassword=${HIVE_DB_PASSWORD:-hive}
         -Dhive.metastore.warehouse.dir=s3a://${S3_BUCKET:-warehouse}/default.db
+        -Djavax.jdo.option.ConnectionURL=jdbc:derby:/opt/hive/derby-data/metastore_db;create=true
+    volumes:
+      - hive-derby:/opt/hive/derby-data
     ports:
       - "127.0.0.1:9083:9083"
     healthcheck:
@@ -192,7 +169,7 @@ services:
       - dictnet
 
 volumes:
-  hive-db:
+  hive-derby:
   minio-data:
 
 networks:

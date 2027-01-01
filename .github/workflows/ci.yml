@@ -34,7 +34,7 @@ jobs:
           cache-dependency-glob: backend/uv.lock
       - name: Start MinIO and Hive Metastore
         working-directory: deploy
-        run: docker compose up -d --build postgres minio minio-init hive-metastore hive-init
+        run: docker compose up -d --build minio minio-init hive-metastore hive-init
       - name: Wait for Hive Metastore
         working-directory: deploy
         run: |

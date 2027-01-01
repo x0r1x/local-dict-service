@@ -1,9 +1,5 @@
 # Host ports for the e2e stack so it can run beside a local dev stand.
 services:
-  postgres:
-    ports: !override
-      - "127.0.0.1:15432:5432"
-
   minio:
     ports: !override
       - "127.0.0.1:19000:9000"

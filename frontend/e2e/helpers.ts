@@ -23,6 +23,9 @@ export async function waitForSettledUi(page: Page) {
 }
 
 export async function login(page: Page, username: string, password: string) {
+  await page.waitForFunction(
+    () => document.documentElement.dataset.logoutPending !== "1",
+  );
   await page.context().clearCookies();
   await page.goto("/");
   await page.locator("#username").fill(username);

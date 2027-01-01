@@ -552,12 +552,34 @@ export function RecordsPanel({
 
   function canonMoment(value: unknown): string {
     const text = String(value ?? "");
-    const parsed = new Date(
-      text.endsWith("Z") || /[+-]\d\d:\d\d$/.test(text) ? text : `${text}Z`,
+    const match =
+      /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/.exec(
+        text,
+      );
+    if (!match) return text;
+    const [, day, hour, minute, second, fraction = "", zone] = match;
+    const micros = Number((fraction + "000000").slice(0, 6));
+    let utcMs = Date.UTC(
+      Number(day.slice(0, 4)),
+      Number(day.slice(5, 7)) - 1,
+      Number(day.slice(8, 10)),
+      Number(hour),
+      Number(minute),
+      Number(second),
     );
-    if (Number.isNaN(parsed.getTime())) return text;
-    const iso = parsed.toISOString();
-    return iso.endsWith(".000Z") ? iso.replace(".000Z", "Z") : iso;
+    if (zone && zone !== "Z") {
+      const sign = zone.startsWith("-") ? -1 : 1;
+      const offsetMin =
+        sign * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4, 6)));
+      utcMs -= offsetMin * 60_000;
+    }
+    if (Number.isNaN(utcMs)) return text;
+    const utc = new Date(utcMs);
+    const pad = (part: number) => String(part).padStart(2, "0");
+    const stamp = `${utc.getUTCFullYear()}-${pad(utc.getUTCMonth() + 1)}-${pad(utc.getUTCDate())}T${pad(utc.getUTCHours())}:${pad(utc.getUTCMinutes())}:${pad(utc.getUTCSeconds())}`;
+    return micros
+      ? `${stamp}.${String(micros).padStart(6, "0")}Z`
+      : `${stamp}Z`;
   }
 
   function recordEtagsKey(row: Record<string, unknown>): string {

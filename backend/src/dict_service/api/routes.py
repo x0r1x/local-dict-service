@@ -98,10 +98,10 @@ def _require_record_match(
         record = None
     allowed = {snapshot}
     if record is not None:
-        allowed.add(record_etag(record))
+        allowed.add(record_etag(record, current))
     if not any(tag in allowed for tag in tags):
         raise PreconditionError()
-    if record is not None and record_etag(record) in tags:
+    if record is not None and record_etag(record, current) in tags:
         return None
     if current.current_snapshot_id is None:
         return "absent"
@@ -402,7 +402,7 @@ def lookup_record(
 ) -> dict[str, Any]:
     key = {key: value for key, value in request.query_params.items()}
     row = service.get_record(principal, name, key)
-    response.headers["ETag"] = record_etag(row)
+    response.headers["ETag"] = record_etag(row, service.get_dictionary(principal, name))
     return row
 
 
@@ -433,7 +433,7 @@ def insert_record(
         principal, name, payload.values, payload.comment, None, require_zoned_moment(payload.effective_at)
     )
     current = service.get_record(principal, name, payload.values)
-    response.headers["ETag"] = record_etag(current)
+    response.headers["ETag"] = record_etag(current, service.get_dictionary(principal, name))
     return saved
 
 
@@ -460,7 +460,7 @@ def update_record(
 
     saved = _retry_record_write(write)
     current = service.get_record(principal, name, payload.values)
-    response.headers["ETag"] = record_etag(current)
+    response.headers["ETag"] = record_etag(current, service.get_dictionary(principal, name))
     return saved
 
 

@@ -251,14 +251,34 @@ test("сохранение без ETag записи не уходит PUT без
     await route.continue();
   });
 
+  await page.reload();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await openDictionary(page, name);
+  await expect(page.getByTestId("records-table")).toContainText("M-1");
+
   await clickRowAction(page, "record-edit");
   await page.getByTestId("field-name").fill("Правка без ключа");
+  const putSeen = page.waitForRequest(
+    (item) =>
+      item.method() === "PUT" &&
+      item.url().includes(`/api/v1/dictionaries/${name}/records`),
+    { timeout: 10_000 },
+  );
   await page.getByTestId("record-save").click();
-  await expect(page.getByTestId("record-panel")).toBeVisible();
-  expect(puts.every((item) => item.ifMatch)).toBe(true);
-  const summary = page.getByTestId("record-error-summary");
-  await expect(summary.or(page.getByTestId("records-table"))).toBeVisible();
-  if ((await summary.count()) > 0) {
+  const put = await putSeen.catch(() => null);
+  expect(
+    puts.filter((item) => !item.ifMatch),
+    "молчаливый PUT без If-Match",
+  ).toEqual([]);
+  if (put) {
+    expect(
+      put.headers()["if-match"],
+      "PUT без If-Match не должен уходить",
+    ).toBeTruthy();
+  } else {
+    const summary = page.getByTestId("record-error-summary");
+    await expect(summary).toBeVisible();
     await expect(summary).not.toHaveText("");
   }
+  await expect(page.getByTestId("record-panel")).toBeVisible();
 });

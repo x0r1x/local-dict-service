@@ -578,6 +578,81 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
     });
   });
 
+  it("открывает панель записи после незавершённого сохранения схемы и шлёт новый ETag", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+    let releaseSchema: (() => void) | undefined;
+    const schemaGate = new Promise<void>((resolve) => {
+      releaseSchema = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ url, method, headers: new Headers(init?.headers) });
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse({
+            items: [],
+            total: 0,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (method === "PUT" && url.endsWith("/schema")) {
+          await schemaGate;
+          dictionaryEtag = '"etag-schema"';
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (
+          method === "POST" &&
+          url === "/api/v1/dictionaries/countries/records"
+        ) {
+          return jsonResponse(
+            { code: "E-1", name: "Первая" },
+            { status: 201, etag: '"etag-saved"' },
+          );
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderDetail(
+      <DictionaryDetail
+        dictionary={{ ...dictionary, record_count: 0 }}
+        me={me}
+        onChanged={async () => undefined}
+      />,
+    );
+    await user.click(await screen.findByTestId("tab-schema"));
+    await user.click(await screen.findByTestId("save-schema"));
+    await user.click(screen.getByTestId("tab-records"));
+    await user.click(screen.getByTestId("add-record"));
+    releaseSchema?.();
+    expect(await screen.findByTestId("record-panel")).toBeInTheDocument();
+    await user.type(screen.getByTestId("field-code"), "E-1");
+    await user.type(screen.getByTestId("field-name"), "Первая");
+    await user.click(screen.getByTestId("record-insert"));
+
+    await waitFor(() => {
+      const post = calls.find(
+        (call) =>
+          call.method === "POST" &&
+          call.url === "/api/v1/dictionaries/countries/records",
+      );
+      expect(post, "создание записи").toBeTruthy();
+      expect(post?.headers.get("If-Match")).toBe('"etag-schema"');
+    });
+  });
+
   it("после 412 схемы перечитывает справочник и повтор проходит", async () => {
     const calls: FetchCall[] = [];
     let dictionaryEtag = '"etag-open"';

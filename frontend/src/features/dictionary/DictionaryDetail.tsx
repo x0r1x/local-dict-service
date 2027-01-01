@@ -68,7 +68,7 @@ export function DictionaryDetail({
   const restoreFocus = useRef(false);
   const deleteSeq = useRef(0);
   const schemaSaveLock = useRef(false);
-  const pendingTab = useRef<string | null>(null);
+  const pendingCreate = useRef(false);
   const importReasonId = useId();
   const snapshotOpen = Boolean(travel);
   const timeZone = getBusinessTimezone();
@@ -247,11 +247,11 @@ export function DictionaryDetail({
             .catch((err: Error) => setError(err.message));
         }}
         onAdd={() => {
+          setTab("records");
           if (schemaSaveLock.current) {
-            pendingTab.current = "records";
+            pendingCreate.current = true;
             return;
           }
-          setTab("records");
           setCreateRequest((current) => current + 1);
         }}
         onDelete={openDelete}
@@ -279,16 +279,7 @@ export function DictionaryDetail({
           {error}
         </div>
       )}
-      <Tabs
-        value={tab}
-        onValueChange={(value) => {
-          if (schemaSaveLock.current) {
-            pendingTab.current = value;
-            return;
-          }
-          applyTab(value);
-        }}
-      >
+      <Tabs value={tab} onValueChange={applyTab}>
         <TabsList>
           <TabsTrigger data-testid="tab-records" value="records">
             Записи
@@ -442,9 +433,11 @@ export function DictionaryDetail({
                         } finally {
                           schemaSaveLock.current = false;
                           setSchemaSaving(false);
-                          const next = pendingTab.current;
-                          pendingTab.current = null;
-                          if (next) applyTab(next);
+                          if (pendingCreate.current) {
+                            pendingCreate.current = false;
+                            setTab("records");
+                            setCreateRequest((current) => current + 1);
+                          }
                         }
                       }}
                     >

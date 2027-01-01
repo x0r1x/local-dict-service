@@ -227,6 +227,7 @@ export function RecordsPanel({
   const recordForm = useForm<RecordFormValues>({
     defaultValues: { values: {}, effectiveAt: "" },
     mode: "onSubmit",
+    shouldFocusError: false,
     resolver: (values, context, options) =>
       recordFormResolver(businessFields, () => invalidDates.current)(
         values,

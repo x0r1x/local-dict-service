@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import {
   Controller,
   type Control,
@@ -84,7 +84,7 @@ export function RecordPanel({
   ];
   const summarySignature = summaryErrors.join("\0");
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || summaryErrors.length === 0) return;
     summaryRef.current?.focus();
     // summarySignature стабилизирует список сообщений между рендерами.

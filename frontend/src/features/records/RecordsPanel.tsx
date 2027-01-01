@@ -403,14 +403,6 @@ export function RecordsPanel({
       });
     }
   }
-  const historyFields =
-    historyMode === "day"
-      ? dictionary.fields.filter(
-          (field) =>
-            field.name !== dictionary.valid_from_column &&
-            field.name !== dictionary.valid_to_column,
-        )
-      : dictionary.fields;
   const tableFields = dictionary.historized
     ? dictionary.fields.filter(
         (field) =>
@@ -458,6 +450,18 @@ export function RecordsPanel({
     enabled: historyKey !== null,
     placeholderData: keepPreviousData,
   });
+  const historyDisplayMode =
+    historyKey && historyQuery.isSuccess && !historyQuery.isPlaceholderData
+      ? historyRequestMode
+      : historyMode;
+  const historyFields =
+    historyDisplayMode === "day"
+      ? dictionary.fields.filter(
+          (field) =>
+            field.name !== dictionary.valid_from_column &&
+            field.name !== dictionary.valid_to_column,
+        )
+      : dictionary.fields;
   if (
     recordsQuery.isSuccess &&
     !recordsQuery.isPlaceholderData &&
@@ -484,15 +488,17 @@ export function RecordsPanel({
   }
   const statusPage = recordsQuery.isError ? settledPage : page;
   const pageData =
-    recordsQuery.data ??
-    (recordsQuery.isError
-      ? queryClient.getQueryData<typeof recordsQuery.data>(
-          queryKeys.records(dictionary.name, {
-            ...recordsParams,
-            page: settledPage,
-          }),
-        )
-      : undefined);
+    !recordsQuery.isFetchedAfterMount && !recordsQuery.isPlaceholderData
+      ? undefined
+      : (recordsQuery.data ??
+        (recordsQuery.isError
+          ? queryClient.getQueryData<typeof recordsQuery.data>(
+              queryKeys.records(dictionary.name, {
+                ...recordsParams,
+                page: settledPage,
+              }),
+            )
+          : undefined));
   const rows = pageData?.items ?? [];
   const total = pageData?.total ?? 0;
   const loading =
@@ -502,11 +508,11 @@ export function RecordsPanel({
   const historyPayload =
     historyQuery.data ?? (historyQuery.isError ? heldHistory : undefined);
   const history =
-    historyMode === "version"
+    historyDisplayMode === "version"
       ? ((historyPayload as Record<string, unknown>[] | undefined) ?? null)
       : null;
   const dayHistory =
-    historyMode === "day"
+    historyDisplayMode === "day"
       ? ((historyPayload as DayEnvelope[] | undefined) ?? null)
       : null;
   const historyOpen =
@@ -579,7 +585,7 @@ export function RecordsPanel({
   }
 
   useEffect(() => {
-    if (!panelOpen || recordMatch.current.etag) return;
+    if (!panelOpen) return;
     if (dictionaryQuery.data?.etag) {
       recordMatch.current = { etag: dictionaryQuery.data.etag };
     }
@@ -872,14 +878,14 @@ export function RecordsPanel({
           >
             <TableHeader>
               <TableRow>
-                {historyMode === "day" && <TableHead>День</TableHead>}
+                {historyDisplayMode === "day" && <TableHead>День</TableHead>}
                 {historyFields.map((field) => (
                   <TableHead key={field.name}>{field.name}</TableHead>
                 ))}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {historyMode === "day"
+              {historyDisplayMode === "day"
                 ? collapseDayHistory(
                     dayHistory ?? [],
                     dictionary.valid_from_column || "valid_from_dttm",
@@ -1428,6 +1434,7 @@ export function RecordsPanel({
             } catch (err) {
               try {
                 await invalidateDictionaryQueries(queryClient, dictionary.name);
+                setSelectedKeys([]);
               } catch {
                 /* list stays as-is if reload fails */
               }

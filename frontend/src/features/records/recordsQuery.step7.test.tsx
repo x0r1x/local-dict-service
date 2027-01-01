@@ -565,4 +565,295 @@ describe("шаг 7: записи, placeholder и ETag", () => {
       );
     });
   });
+
+  it("возврат с дней к версиям снова показывает строки версий", async () => {
+    const historized: Dictionary = {
+      ...dictionary,
+      name: "products",
+      qualified_name: "dicts.products",
+      title: "Товары",
+      historized: true,
+      fields: [
+        {
+          name: "sku",
+          type: "string",
+          required: true,
+          primary_key: true,
+          unique: true,
+          description: "Ключ",
+          system: false,
+        },
+        {
+          name: "title",
+          type: "string",
+          required: true,
+          primary_key: false,
+          unique: false,
+          description: "Название",
+          system: false,
+        },
+        {
+          name: "valid_from_dttm",
+          type: "timestamp",
+          required: false,
+          primary_key: false,
+          unique: false,
+          description: "",
+          system: true,
+        },
+        {
+          name: "valid_to_dttm",
+          type: "timestamp",
+          required: false,
+          primary_key: false,
+          unique: false,
+          description: "",
+          system: true,
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/dictionaries/products") {
+          return jsonResponse(historized, { etag: '"1"' });
+        }
+        if (url.includes("/records?")) {
+          return jsonResponse({
+            items: [
+              {
+                sku: "A-1",
+                title: "Ставка 4",
+                valid_from_dttm: "2024-01-01T00:00:00Z",
+                valid_to_dttm: "9999-12-31T23:59:59Z",
+              },
+            ],
+            total: 1,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (url.includes("/records/history")) {
+          if (url.includes("granularity=day")) {
+            return jsonResponse([
+              {
+                day: "2024-06-10",
+                record: {
+                  sku: "A-1",
+                  title: "Ставка 4",
+                  valid_from_dttm: "2024-01-01T00:00:00Z",
+                  valid_to_dttm: "9999-12-31T23:59:59Z",
+                },
+              },
+            ]);
+          }
+          return jsonResponse([
+            {
+              sku: "A-1",
+              title: "Ставка 1",
+              valid_from_dttm: "2024-01-01T00:00:00Z",
+              valid_to_dttm: "2024-06-09T23:59:59Z",
+            },
+            {
+              sku: "A-1",
+              title: "Ставка 4",
+              valid_from_dttm: "2024-06-10T00:00:00Z",
+              valid_to_dttm: "9999-12-31T23:59:59Z",
+            },
+          ]);
+        }
+        return jsonResponse({ detail: `unexpected ${url}` }, { status: 500 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel dictionary={historized} me={me} snapshotId={null} />,
+    );
+    expect(await screen.findByText("Ставка 4")).toBeInTheDocument();
+    await user.click(screen.getByTestId("record-actions"));
+    await user.click(screen.getByTestId("record-versions"));
+    expect(await screen.findByTestId("record-history")).toHaveTextContent(
+      "Ставка 1",
+    );
+
+    await user.click(screen.getByTestId("history-by-day"));
+    await waitFor(() => {
+      expect(screen.getByTestId("record-history")).toHaveTextContent("День");
+      expect(screen.getByTestId("record-history")).not.toHaveTextContent(
+        "Ставка 1",
+      );
+    });
+
+    await user.click(screen.getByTestId("history-show-versions"));
+    expect(await screen.findByTestId("record-history")).toHaveTextContent(
+      "Ставка 1",
+    );
+    expect(screen.getByTestId("record-history")).toHaveTextContent("Ставка 4");
+    expect(screen.getByTestId("record-history")).not.toHaveTextContent("День");
+  });
+
+  it("обрыв массового удаления снимает выбор после частичного успеха", async () => {
+    let deletes = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: '"1"' });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          const items =
+            deletes > 0
+              ? [{ code: "B-2", name: "Вторая" }]
+              : [
+                  { code: "B-1", name: "Первая" },
+                  { code: "B-2", name: "Вторая" },
+                ];
+          return jsonResponse({
+            items,
+            total: items.length,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (method === "DELETE" && url.includes("/records")) {
+          deletes += 1;
+          if (deletes >= 2) throw new TypeError("Failed to fetch");
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel
+        dictionary={{ ...dictionary, record_count: 2 }}
+        me={me}
+        snapshotId={null}
+      />,
+    );
+    expect(await screen.findByText("Первая")).toBeInTheDocument();
+    await user.click(screen.getByTestId("select-all-records"));
+    await user.click(screen.getByTestId("bulk-delete"));
+    await user.click(screen.getByTestId("confirm-accept"));
+
+    expect(await screen.findByTestId("records-error")).toHaveTextContent(
+      "Сервис недоступен",
+    );
+    expect(screen.getByTestId("records-table")).toHaveTextContent("Вторая");
+    expect(screen.getByTestId("records-table")).not.toHaveTextContent("Первая");
+    expect(screen.queryByTestId("bulk-bar")).not.toBeInTheDocument();
+  });
+
+  it("повтор фильтров после 500 показывает Повторить", async () => {
+    let listCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: '"1"' });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          listCalls += 1;
+          if (listCalls > 1) {
+            return jsonResponse(
+              { detail: "Internal Server Error" },
+              { status: 500 },
+            );
+          }
+          return jsonResponse(recordPage(1, "RU"));
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel dictionary={dictionary} me={me} snapshotId={null} />,
+    );
+    expect(await screen.findByText("Имя RU")).toBeInTheDocument();
+    await user.click(screen.getByTestId("apply-filters"));
+    expect(await screen.findByTestId("records-retry")).toBeVisible();
+    expect(screen.getByTestId("records-error")).toHaveTextContent(
+      "Сервис временно недоступен",
+    );
+  });
+
+  it("повторное открытие справочника не показывает прошлые строки до ответа списка", async () => {
+    let releaseList: (() => void) | undefined;
+    let listCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: '"1"' });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          listCalls += 1;
+          if (listCalls > 1) {
+            await new Promise<void>((resolve) => {
+              releaseList = resolve;
+            });
+          }
+          return jsonResponse(recordPage(1, "RU"));
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const querySpecifier = "@tanstack/react-query";
+    const query = (await import(/* @vite-ignore */ querySpecifier)) as {
+      QueryClient: new (options: unknown) => unknown;
+      QueryClientProvider: (props: {
+        client: unknown;
+        children: ReactNode;
+      }) => ReactElement;
+    };
+    const client = new query.QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <query.QueryClientProvider client={client}>
+        {children}
+      </query.QueryClientProvider>
+    );
+    const first = render(
+      <RecordsPanel dictionary={dictionary} me={me} snapshotId={null} />,
+      { wrapper },
+    );
+    expect(await screen.findByText("Имя RU")).toBeInTheDocument();
+    first.unmount();
+
+    render(<RecordsPanel dictionary={dictionary} me={me} snapshotId={null} />, {
+      wrapper,
+    });
+    expect(screen.queryByText("Имя RU")).not.toBeInTheDocument();
+    expect(screen.getByTestId("records-loading")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(releaseList).toBeTypeOf("function");
+    });
+    releaseList?.();
+    expect(await screen.findByText("Имя RU")).toBeInTheDocument();
+  });
 });

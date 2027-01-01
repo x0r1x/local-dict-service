@@ -36,6 +36,14 @@ async function logoutRedirectPending(page: Page) {
   }
   if (!href.startsWith("http://") && !href.startsWith("https://")) return false;
   try {
+    const logoutStarted = await page.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .some((entry) =>
+          entry.name.includes("/protocol/openid-connect/logout"),
+        ),
+    );
+    if (logoutStarted) return true;
     const onApp = !new URL(href).pathname.includes("/protocol/openid-connect/");
     if (!onApp) return false;
     const shell = await page.getByTestId("app-shell").count();

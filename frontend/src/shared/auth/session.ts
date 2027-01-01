@@ -54,8 +54,9 @@ export async function getToken(): Promise<string> {
 export async function logout(): Promise<void> {
   if (!keycloak) return;
   const options = { redirectUri: window.location.origin };
+  const logoutUrl = keycloak.createLogoutUrl(options);
   try {
-    await http(keycloak.createLogoutUrl(options), {
+    await http(logoutUrl, {
       method: "GET",
       mode: "no-cors",
       credentials: "include",
@@ -63,7 +64,7 @@ export async function logout(): Promise<void> {
   } catch {
     throw new Error("Не удалось выйти. Сервис недоступен.");
   }
-  await keycloak.logout(options);
+  window.location.replace(logoutUrl);
 }
 
 export async function loadMe(): Promise<Me> {

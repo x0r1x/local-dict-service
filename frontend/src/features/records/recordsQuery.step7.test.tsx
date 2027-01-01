@@ -85,32 +85,43 @@ function recordPage(page: number, code: string) {
   };
 }
 
+type TestQueryClient = {
+  invalidateQueries: (filters: {
+    queryKey: readonly unknown[];
+  }) => Promise<void>;
+  getQueryData: (
+    queryKey: readonly unknown[],
+  ) => { etag?: string | null } | undefined;
+};
+
 async function renderRecords(ui: ReactElement) {
   let wrapper: ((props: { children: ReactNode }) => ReactElement) | undefined;
+  let client: TestQueryClient | undefined;
   try {
     const querySpecifier = "@tanstack/react-query";
     const query = (await import(/* @vite-ignore */ querySpecifier)) as {
-      QueryClient: new (options: unknown) => unknown;
+      QueryClient: new (options: unknown) => TestQueryClient;
       QueryClientProvider: (props: {
         client: unknown;
         children: ReactNode;
       }) => ReactElement;
     };
-    const client = new query.QueryClient({
+    client = new query.QueryClient({
       defaultOptions: {
         queries: { retry: false },
         mutations: { retry: false },
       },
     });
+    const queryClient = client;
     wrapper = ({ children }) => (
-      <query.QueryClientProvider client={client}>
+      <query.QueryClientProvider client={queryClient}>
         {children}
       </query.QueryClientProvider>
     );
   } catch {
     wrapper = undefined;
   }
-  return render(ui, wrapper ? { wrapper } : undefined);
+  return { ...render(ui, wrapper ? { wrapper } : undefined), client };
 }
 
 beforeAll(() => {
@@ -232,6 +243,82 @@ describe("шаг 7: записи, placeholder и ETag", () => {
 
     dictionaryEtag = '"etag-later"';
     await api.getDictionary("countries");
+
+    await user.type(screen.getByTestId("field-code"), "N1");
+    await user.type(screen.getByTestId("field-name"), "Новая");
+    await user.click(screen.getByTestId("record-insert"));
+
+    await waitFor(() => {
+      const post = calls.find(
+        (call) =>
+          call.method === "POST" &&
+          call.url === "/api/v1/dictionaries/countries/records",
+      );
+      expect(post, "создание записи").toBeTruthy();
+      expect(post?.headers.get("If-Match")).toBe('"etag-open"');
+    });
+  });
+
+  it("не подменяет фиксацию панели, когда кэш Query справочника обновляется", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = new Headers(init?.headers);
+        calls.push({ url, method, headers });
+
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse(recordPage(1, "P1"));
+        }
+        if (
+          method === "POST" &&
+          url === "/api/v1/dictionaries/countries/records"
+        ) {
+          return jsonResponse(
+            { code: "N1", name: "Новая" },
+            { etag: '"etag-saved"' },
+          );
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    const view = await renderRecords(
+      <RecordsPanel
+        dictionary={dictionary}
+        me={me}
+        snapshotId={null}
+        createRequest={1}
+      />,
+    );
+    expect(await screen.findByTestId("record-panel")).toBeInTheDocument();
+    expect(view.client, "QueryClient панели").toBeTruthy();
+    await waitFor(() => {
+      expect(view.client?.getQueryData(["dictionary", "countries"])?.etag).toBe(
+        '"etag-open"',
+      );
+    });
+
+    dictionaryEtag = '"etag-later"';
+    await view.client?.invalidateQueries({
+      queryKey: ["dictionary", "countries"],
+    });
+    await waitFor(() => {
+      expect(view.client?.getQueryData(["dictionary", "countries"])?.etag).toBe(
+        '"etag-later"',
+      );
+    });
 
     await user.type(screen.getByTestId("field-code"), "N1");
     await user.type(screen.getByTestId("field-name"), "Новая");

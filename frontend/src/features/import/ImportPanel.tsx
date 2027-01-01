@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
+import { ApiError } from "@/shared/api/apiError";
 import { api } from "@/shared/api/client";
 import type { IfMatchContext } from "@/shared/api/etag";
 import { invalidateDictionaryQueries } from "@/shared/api/queryInvalidation";
@@ -220,6 +221,10 @@ export function ImportPanel({
                       errors: rows,
                     });
                   } else {
+                    if (err instanceof ApiError && err.status === 412) {
+                      const refreshed = await dictionaryQuery.refetch();
+                      commitMatch.current = { etag: refreshed.data?.etag };
+                    }
                     setError((err as Error).message);
                   }
                 }

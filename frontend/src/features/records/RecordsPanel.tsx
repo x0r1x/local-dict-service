@@ -586,7 +586,7 @@ export function RecordsPanel({
 
   useEffect(() => {
     if (!panelOpen) return;
-    if (dictionaryQuery.data?.etag) {
+    if (!recordMatch.current.etag && dictionaryQuery.data?.etag) {
       recordMatch.current = { etag: dictionaryQuery.data.etag };
     }
   }, [panelOpen, dictionaryQuery.data?.etag]);

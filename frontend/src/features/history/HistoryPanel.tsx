@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
 import { fetchSnapshots } from "@/entities/snapshot/api";
+import { ApiError } from "@/shared/api/apiError";
 import { api } from "@/shared/api/client";
 import type { IfMatchContext } from "@/shared/api/etag";
 import { queryKeys } from "@/shared/api/queryKeys";
@@ -409,9 +410,13 @@ export function HistoryPanel({
           const id = rollbackId;
           setRollbackId(null);
           if (!id) return;
-          rollbackMutation
-            .mutateAsync(id)
-            .catch((err: Error) => setActionError(err.message));
+          rollbackMutation.mutateAsync(id).catch(async (err: Error) => {
+            if (err instanceof ApiError && err.status === 412) {
+              const refreshed = await dictionaryQuery.refetch();
+              setRollbackMatch({ etag: refreshed.data?.etag });
+            }
+            setActionError(err.message);
+          });
         }}
       />
     </div>

@@ -16,6 +16,9 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
+const STALE_MESSAGE =
+  "Данные устарели: справочник уже изменён. Обновите страницу и повторите действие.";
+
 const dictionary: Dictionary = {
   name: "countries",
   schema: "dicts",
@@ -499,10 +502,6 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
   it("после сохранения схемы создание записи шлёт новый ETag", async () => {
     const calls: FetchCall[] = [];
     let dictionaryEtag = '"etag-open"';
-    let releaseSchema: (() => void) | undefined;
-    const schemaGate = new Promise<void>((resolve) => {
-      releaseSchema = resolve;
-    });
 
     vi.stubGlobal(
       "fetch",
@@ -522,7 +521,6 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
           });
         }
         if (method === "PUT" && url.endsWith("/schema")) {
-          await schemaGate;
           dictionaryEtag = '"etag-schema"';
           return jsonResponse(dictionary, { etag: dictionaryEtag });
         }
@@ -552,10 +550,6 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
     );
     await user.click(await screen.findByTestId("tab-schema"));
     await user.click(await screen.findByTestId("save-schema"));
-    await user.click(screen.getByTestId("tab-records"));
-    await user.click(await screen.findByTestId("add-record"));
-    expect(await screen.findByTestId("record-panel")).toBeInTheDocument();
-    releaseSchema?.();
     await waitFor(() => {
       expect(
         calls.some(
@@ -563,6 +557,12 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
         ),
       ).toBe(true);
     });
+    await waitFor(() => {
+      expect(screen.getByTestId("save-schema")).not.toBeDisabled();
+    });
+    await user.click(screen.getByTestId("tab-records"));
+    await user.click(await screen.findByTestId("add-record"));
+    expect(await screen.findByTestId("record-panel")).toBeInTheDocument();
     await user.type(screen.getByTestId("field-code"), "E-1");
     await user.type(screen.getByTestId("field-name"), "Первая");
     await user.click(screen.getByTestId("record-insert"));
@@ -575,6 +575,339 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
       );
       expect(post, "создание записи").toBeTruthy();
       expect(post?.headers.get("If-Match")).toBe('"etag-schema"');
+    });
+  });
+
+  it("после 412 схемы перечитывает справочник и повтор проходит", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = new Headers(init?.headers);
+        calls.push({ url, method, headers });
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse({
+            items: [{ code: "RU", name: "Россия" }],
+            total: 1,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (method === "PUT" && url.endsWith("/schema")) {
+          if (headers.get("If-Match") !== dictionaryEtag) {
+            return jsonResponse({ detail: STALE_MESSAGE }, { status: 412 });
+          }
+          dictionaryEtag = '"etag-saved"';
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderDetail(
+      <DictionaryDetail
+        dictionary={dictionary}
+        me={me}
+        onChanged={async () => undefined}
+      />,
+    );
+    await user.click(await screen.findByTestId("tab-schema"));
+    expect(await screen.findByTestId("save-schema")).toBeInTheDocument();
+
+    dictionaryEtag = '"etag-later"';
+    await user.click(screen.getByTestId("save-schema"));
+    expect(await screen.findByTestId("schema-error")).toHaveTextContent(
+      STALE_MESSAGE,
+    );
+
+    await user.click(screen.getByTestId("save-schema"));
+    await waitFor(() => {
+      const puts = calls.filter(
+        (call) => call.method === "PUT" && call.url.endsWith("/schema"),
+      );
+      expect(puts).toHaveLength(2);
+      expect(puts[0]?.headers.get("If-Match")).toBe('"etag-open"');
+      expect(puts[1]?.headers.get("If-Match")).toBe('"etag-later"');
+    });
+  });
+
+  it("после 412 commit импорта перечитывает справочник и повтор проходит", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = new Headers(init?.headers);
+        calls.push({ url, method, headers });
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse({
+            items: [{ code: "RU", name: "Россия" }],
+            total: 1,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (method === "POST" && url.endsWith("/import/preview")) {
+          return jsonResponse({
+            columns: ["code", "name"],
+            suggested_mapping: { code: "code", name: "name" },
+            total_rows: 1,
+            rows: [{ code: "A-1", name: "One" }],
+          });
+        }
+        if (method === "POST" && url.endsWith("/import/validate")) {
+          return jsonResponse({
+            valid: true,
+            accepted_rows: 1,
+            rejected_rows: 0,
+            errors: [],
+          });
+        }
+        if (method === "POST" && url.endsWith("/import/commit")) {
+          if (headers.get("If-Match") !== dictionaryEtag) {
+            return jsonResponse({ detail: STALE_MESSAGE }, { status: 412 });
+          }
+          return jsonResponse({
+            valid: true,
+            accepted_rows: 1,
+            rejected_rows: 0,
+            errors: [],
+          });
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderDetail(
+      <DictionaryDetail
+        dictionary={dictionary}
+        me={me}
+        onChanged={async () => undefined}
+      />,
+    );
+    await user.click(await screen.findByTestId("tab-import"));
+    await user.upload(await screen.findByTestId("import-file"), csvFile());
+    await user.click(screen.getByTestId("import-preview"));
+    await user.click(await screen.findByTestId("import-validate"));
+    expect(await screen.findByTestId("import-validation")).toBeInTheDocument();
+
+    dictionaryEtag = '"etag-later"';
+    await user.click(screen.getByTestId("import-commit"));
+    expect(await screen.findByTestId("import-error")).toHaveTextContent(
+      STALE_MESSAGE,
+    );
+
+    await user.click(screen.getByTestId("import-commit"));
+    await waitFor(() => {
+      const commits = calls.filter(
+        (call) => call.method === "POST" && call.url.endsWith("/import/commit"),
+      );
+      expect(commits).toHaveLength(2);
+      expect(commits[0]?.headers.get("If-Match")).toBe('"etag-open"');
+      expect(commits[1]?.headers.get("If-Match")).toBe('"etag-later"');
+    });
+  });
+
+  it("после 412 отката перечитывает справочник и повтор проходит", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = new Headers(init?.headers);
+        calls.push({ url, method, headers });
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse({
+            items: [{ code: "RU", name: "Россия" }],
+            total: 1,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (method === "GET" && url.endsWith("/snapshots")) {
+          return jsonResponse([
+            {
+              snapshot_id: "11",
+              parent_id: "10",
+              timestamp: "2026-12-31T11:05:00Z",
+              operation: "append",
+              author: "admin",
+              comment: "",
+              summary: {},
+              is_current: true,
+            },
+            {
+              snapshot_id: "10",
+              parent_id: null,
+              timestamp: "2026-12-30T11:05:00Z",
+              operation: "create",
+              author: "admin",
+              comment: "",
+              summary: {},
+              is_current: false,
+            },
+          ]);
+        }
+        if (method === "POST" && url.endsWith("/rollback")) {
+          if (headers.get("If-Match") !== dictionaryEtag) {
+            return jsonResponse({ detail: STALE_MESSAGE }, { status: 412 });
+          }
+          return jsonResponse({
+            snapshot_id: "12",
+            parent_id: "11",
+            timestamp: "2026-12-31T12:00:00Z",
+            operation: "rollback",
+            author: "admin",
+            comment: "откат",
+            summary: {},
+            is_current: true,
+          });
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderDetail(
+      <DictionaryDetail
+        dictionary={dictionary}
+        me={me}
+        onChanged={async () => undefined}
+      />,
+    );
+    await user.click(await screen.findByTestId("tab-history"));
+    const rollbackButtons = await screen.findAllByTestId("snapshot-rollback");
+    await user.click(rollbackButtons[rollbackButtons.length - 1]);
+    expect(await screen.findByTestId("confirm-accept")).toBeVisible();
+
+    dictionaryEtag = '"etag-later"';
+    await user.click(screen.getByTestId("confirm-accept"));
+    expect(await screen.findByTestId("history-error")).toHaveTextContent(
+      STALE_MESSAGE,
+    );
+
+    const retryButtons = await screen.findAllByTestId("snapshot-rollback");
+    await user.click(retryButtons[retryButtons.length - 1]);
+    await user.click(await screen.findByTestId("confirm-accept"));
+    await waitFor(() => {
+      const rollbacks = calls.filter(
+        (call) => call.method === "POST" && call.url.endsWith("/rollback"),
+      );
+      expect(rollbacks).toHaveLength(2);
+      expect(rollbacks[0]?.headers.get("If-Match")).toBe('"etag-open"');
+      expect(rollbacks[1]?.headers.get("If-Match")).toBe('"etag-later"');
+    });
+  });
+
+  it("после 412 удаления справочника перечитывает справочник и повтор проходит", async () => {
+    const calls: FetchCall[] = [];
+    let dictionaryEtag = '"etag-open"';
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = new Headers(init?.headers);
+        calls.push({ url, method, headers });
+        if (method === "GET" && url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(dictionary, { etag: dictionaryEtag });
+        }
+        if (method === "GET" && url.includes("/records?")) {
+          return jsonResponse({
+            items: [{ code: "RU", name: "Россия" }],
+            total: 1,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (method === "GET" && url.endsWith("/snapshots")) {
+          return jsonResponse([]);
+        }
+        if (method === "DELETE" && url === "/api/v1/dictionaries/countries") {
+          if (headers.get("If-Match") !== dictionaryEtag) {
+            return jsonResponse({ detail: STALE_MESSAGE }, { status: 412 });
+          }
+          return new Response(null, { status: 204 });
+        }
+        return jsonResponse(
+          { detail: `unexpected ${method} ${url}` },
+          { status: 500 },
+        );
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderDetail(
+      <DictionaryDetail
+        dictionary={dictionary}
+        me={me}
+        onChanged={async () => undefined}
+      />,
+    );
+    await user.click(await screen.findByTestId("delete-dictionary"));
+    expect(await screen.findByTestId("delete-dict-name")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("delete-dict-impact-loading"),
+      ).not.toBeInTheDocument();
+    });
+
+    dictionaryEtag = '"etag-later"';
+    await user.type(screen.getByTestId("delete-dict-name"), "countries");
+    await user.click(screen.getByTestId("confirm-accept"));
+    expect(await screen.findByTestId("page-error")).toHaveTextContent(
+      STALE_MESSAGE,
+    );
+
+    await user.click(await screen.findByTestId("delete-dictionary"));
+    expect(await screen.findByTestId("delete-dict-name")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("delete-dict-impact-loading"),
+      ).not.toBeInTheDocument();
+    });
+    await user.type(screen.getByTestId("delete-dict-name"), "countries");
+    await user.click(screen.getByTestId("confirm-accept"));
+    await waitFor(() => {
+      const deletes = calls.filter(
+        (call) =>
+          call.method === "DELETE" &&
+          call.url === "/api/v1/dictionaries/countries",
+      );
+      expect(deletes).toHaveLength(2);
+      expect(deletes[0]?.headers.get("If-Match")).toBe('"etag-open"');
+      expect(deletes[1]?.headers.get("If-Match")).toBe('"etag-later"');
     });
   });
 });

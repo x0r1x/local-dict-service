@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { fetchDictionary } from "@/entities/dictionary/api";
 import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
 import { fetchSnapshots } from "@/entities/snapshot/api";
+import { ApiError } from "@/shared/api/apiError";
 import { api } from "@/shared/api/client";
 import type { IfMatchContext } from "@/shared/api/etag";
 import { queryKeys } from "@/shared/api/queryKeys";
@@ -66,6 +67,8 @@ export function DictionaryDetail({
   const [importHintOpen, setImportHintOpen] = useState(false);
   const restoreFocus = useRef(false);
   const deleteSeq = useRef(0);
+  const schemaSaveLock = useRef(false);
+  const pendingTab = useRef<string | null>(null);
   const importReasonId = useId();
   const snapshotOpen = Boolean(travel);
   const timeZone = getBusinessTimezone();
@@ -121,6 +124,25 @@ export function DictionaryDetail({
     if (!schemaMatch.current.etag && dictionaryQuery.data?.etag) {
       schemaMatch.current = { etag: dictionaryQuery.data.etag };
     }
+  }
+
+  function applyTab(value: string) {
+    if (value === "import" && !can(me.permissions, "dict.import")) return;
+    if (value === "import" && snapshotOpen) return;
+    if (value === "schema") {
+      schemaMatch.current = {};
+      freezeSchemaMatch();
+    }
+    setTab(value);
+  }
+
+  async function refreshMatchOnConflict(
+    err: unknown,
+    target: { current: IfMatchContext },
+  ) {
+    if (!(err instanceof ApiError) || err.status !== 412) return;
+    const refreshed = await dictionaryQuery.refetch();
+    target.current = { etag: refreshed.data?.etag };
   }
 
   const schemaMutation = useMutation({
@@ -225,6 +247,10 @@ export function DictionaryDetail({
             .catch((err: Error) => setError(err.message));
         }}
         onAdd={() => {
+          if (schemaSaveLock.current) {
+            pendingTab.current = "records";
+            return;
+          }
           setTab("records");
           setCreateRequest((current) => current + 1);
         }}
@@ -256,13 +282,11 @@ export function DictionaryDetail({
       <Tabs
         value={tab}
         onValueChange={(value) => {
-          if (value === "import" && !can(me.permissions, "dict.import")) return;
-          if (value === "import" && snapshotOpen) return;
-          if (value === "schema") {
-            schemaMatch.current = {};
-            freezeSchemaMatch();
+          if (schemaSaveLock.current) {
+            pendingTab.current = value;
+            return;
           }
-          setTab(value);
+          applyTab(value);
         }}
       >
         <TabsList>
@@ -406,15 +430,21 @@ export function DictionaryDetail({
                       data-testid="save-schema"
                       disabled={schemaSaving || snapshotOpen}
                       onClick={async () => {
+                        schemaSaveLock.current = true;
                         setSchemaSaving(true);
                         setError("");
                         try {
                           if (!schemaMatch.current.etag) freezeSchemaMatch();
                           await schemaMutation.mutateAsync();
                         } catch (err) {
+                          await refreshMatchOnConflict(err, schemaMatch);
                           setError((err as Error).message);
                         } finally {
+                          schemaSaveLock.current = false;
                           setSchemaSaving(false);
+                          const next = pendingTab.current;
+                          pendingTab.current = null;
+                          if (next) applyTab(next);
                         }
                       }}
                     >
@@ -473,9 +503,10 @@ export function DictionaryDetail({
           if (!deleteReady || !deleteNameMatches) return;
           setConfirmDelete(false);
           setDeleteName("");
-          deleteDictionaryMutation
-            .mutateAsync()
-            .catch((err: Error) => setError(err.message));
+          deleteDictionaryMutation.mutateAsync().catch(async (err: Error) => {
+            await refreshMatchOnConflict(err, deleteDictMatch);
+            setError(err.message);
+          });
         }}
       >
         <div data-testid="delete-dict-impact" className="text-sm">

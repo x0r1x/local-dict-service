@@ -221,6 +221,8 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
             total: 1,
             page: 1,
             page_size: 10,
+            record_keys: ['["RU"]'],
+            record_etags: { '["RU"]': '"rec-ru"' },
           });
         }
         if (
@@ -260,7 +262,7 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
           call.url === "/api/v1/dictionaries/countries/records",
       );
       expect(del, "удаление записи").toBeTruthy();
-      expect(del?.headers.get("If-Match")).toBe('"etag-open"');
+      expect(del?.headers.get("If-Match")).toBe('"rec-ru"');
     });
   });
 
@@ -574,7 +576,7 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
           call.url === "/api/v1/dictionaries/countries/records",
       );
       expect(post, "создание записи").toBeTruthy();
-      expect(post?.headers.get("If-Match")).toBe('"etag-schema"');
+      expect(post?.headers.get("If-Match")).toBeNull();
     });
   });
 
@@ -649,7 +651,7 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
           call.url === "/api/v1/dictionaries/countries/records",
       );
       expect(post, "создание записи").toBeTruthy();
-      expect(post?.headers.get("If-Match")).toBe('"etag-schema"');
+      expect(post?.headers.get("If-Match")).toBeNull();
     });
   });
 

@@ -69,6 +69,8 @@ class RecordPageOut(BaseModel):
     total: int
     page: int
     page_size: int
+    record_keys: list[str] = Field(default_factory=list)
+    record_etags: dict[str, str] = Field(default_factory=dict)
 
 
 class RecordWrite(BaseModel):

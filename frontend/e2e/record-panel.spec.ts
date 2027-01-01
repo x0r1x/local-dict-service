@@ -107,8 +107,13 @@ test("устаревший If-Match и отсутствие заголовка �
   const name = uniqueName("ui_pre");
   await createDictionary(page, { name, historized: false });
   await openCreatePanel(page);
+  await page.getByTestId("field-code").fill("M-1");
+  await page.getByTestId("field-name").fill("Без метки");
+  await page.getByTestId("record-insert").click();
+  await expect(page.getByTestId("records-table")).toContainText("M-1");
+  await clickRowAction(page, "record-edit");
   await page.route(`**/api/v1/dictionaries/${name}/records`, async (route) => {
-    if (route.request().method() !== "POST") {
+    if (route.request().method() !== "PUT") {
       await route.continue();
       return;
     }
@@ -116,9 +121,8 @@ test("устаревший If-Match и отсутствие заголовка �
     delete headers["if-match"];
     await route.continue({ headers });
   });
-  await page.getByTestId("field-code").fill("M-1");
-  await page.getByTestId("field-name").fill("Без метки");
-  await page.getByTestId("record-insert").click();
+  await page.getByTestId("field-name").fill("Правка без метки");
+  await page.getByTestId("record-save").click();
   await expect(page.getByTestId("record-error-summary")).toContainText(
     "Требуется заголовок If-Match с ETag текущего снимка",
   );

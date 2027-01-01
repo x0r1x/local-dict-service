@@ -652,6 +652,12 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Record Keys */
+            record_keys?: string[];
+            /** Record Etags */
+            record_etags?: {
+                [key: string]: string;
+            };
         };
         /** RecordWrite */
         RecordWrite: {

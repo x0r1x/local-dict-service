@@ -45,6 +45,14 @@ class ConflictError(DomainError):
     code = "conflict"
 
 
+class DuplicateKeyError(ConflictError):
+    code = "duplicate_key"
+
+
+class CatalogConflictError(ConflictError):
+    code = "conflict"
+
+
 class ForbiddenError(DomainError):
     code = "forbidden"
 

@@ -266,7 +266,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     ]
     before = len(admin.snapshots(DICT))
     _import(admin, DICT, "products.csv", _csv(csv_rows), "append", "csv append")
-    snapshots = _assert_history(admin, DICT, "admin", "csv append", "overwrite", before)
+    snapshots = _assert_history(admin, DICT, "admin", "csv append", "append", before)
     after_csv = snapshots[0]["snapshot_id"]
     assert _normalize(admin.records(DICT)) == _normalize(csv_rows)
 
@@ -283,7 +283,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
     ]
     before = len(admin.snapshots(DICT))
     _import(etl, DICT, "products.xlsx", _xlsx(xlsx_rows), "append", "xlsx append")
-    _assert_history(admin, DICT, "service-account-dict-etl", "xlsx append", "overwrite", before)
+    _assert_history(admin, DICT, "service-account-dict-etl", "xlsx append", "append", before)
     assert {row["sku"] for row in admin.records(DICT)} == {"A-1", "B-2", "C-3"}
     intraday = {
         "sku": "E-5",
@@ -403,7 +403,7 @@ def test_dictionary_lifecycle_through_public_api(stack: None) -> None:
         json={"values": inserted, "comment": "insert epsilon"},
     )
     assert response.status_code == 201, response.text
-    _assert_history(admin, DICT, "admin", "insert epsilon", "overwrite", before)
+    _assert_history(admin, DICT, "admin", "insert epsilon", "append", before)
 
     before = len(admin.snapshots(DICT))
     response = admin.request(

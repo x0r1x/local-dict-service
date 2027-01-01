@@ -216,6 +216,10 @@ class RecordingTable:
             def upsert(self, data, snapshot_properties=None):
                 return table.upsert(data, snapshot_properties=snapshot_properties)
 
+            def _stage(self, updates, requirements):
+                del updates, requirements
+                return None
+
         return _Txn()
 
     def _raise_write(self) -> None:
@@ -683,15 +687,27 @@ def test_record_write_still_requires_if_match() -> None:
         },
     )
     assert created.status_code == 201
-    missing = client.post(
+    created_row = client.post(
         "/api/v1/dictionaries/cities/records",
         headers=ADMIN_AUTH,
         json={"values": {"code": "A", "name": "n"}, "comment": "insert"},
     )
-    assert missing.status_code == 428
-    stale = client.post(
+    assert created_row.status_code == 201
+    stale_insert = client.post(
         "/api/v1/dictionaries/cities/records",
         headers={**ADMIN_AUTH, "If-Match": '"999"'},
-        json={"values": {"code": "A", "name": "n"}, "comment": "insert"},
+        json={"values": {"code": "B", "name": "n"}, "comment": "insert"},
+    )
+    assert stale_insert.status_code == 201
+    missing = client.put(
+        "/api/v1/dictionaries/cities/records",
+        headers=ADMIN_AUTH,
+        json={"values": {"code": "A", "name": "m"}, "comment": "update"},
+    )
+    assert missing.status_code == 428
+    stale = client.put(
+        "/api/v1/dictionaries/cities/records",
+        headers={**ADMIN_AUTH, "If-Match": '"999"'},
+        json={"values": {"code": "A", "name": "m"}, "comment": "update"},
     )
     assert stale.status_code == 412

@@ -1,5 +1,9 @@
 import { ApiError, asApiFieldErrors } from "@/shared/api/apiError";
-import { currentEtag, rememberEtag } from "@/shared/api/etag";
+import {
+  ifMatchFor,
+  type IfMatchContext,
+  type IfMatchOp,
+} from "@/shared/api/etag";
 import { http } from "@/shared/api/http";
 import type {
   Dictionary,
@@ -10,6 +14,8 @@ import type {
   RecordPage,
   Snapshot,
 } from "@/shared/api/types";
+
+export type { IfMatchContext, IfMatchOp };
 
 export function importCommitErrors(
   payload: unknown,
@@ -58,21 +64,14 @@ async function readError(
   });
 }
 
-function rememberDictionaryEtag(path: string, response: Response) {
-  const etag = response.headers.get("ETag");
+function dictionaryNameFromPath(path: string): string | null {
   const dictionaryMatch = path.match(/^\/api\/v1\/dictionaries\/([^/?]+)/);
-  if (etag && dictionaryMatch) {
-    rememberEtag(decodeURIComponent(dictionaryMatch[1]), etag);
-  }
-  return dictionaryMatch;
+  return dictionaryMatch ? decodeURIComponent(dictionaryMatch[1]) : null;
 }
 
-async function refreshDictionaryOnConflict(
-  status: number,
-  dictionaryMatch: RegExpMatchArray | null,
-) {
-  if (status === 412 && dictionaryMatch) {
-    const name = decodeURIComponent(dictionaryMatch[1]);
+async function refreshDictionaryOnConflict(status: number, path: string) {
+  const name = dictionaryNameFromPath(path);
+  if (status === 412 && name) {
     await request<Dictionary>(
       `/api/v1/dictionaries/${encodeURIComponent(name)}`,
     ).catch(() => undefined);
@@ -81,9 +80,8 @@ async function refreshDictionaryOnConflict(
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await http(path, init);
-  const dictionaryMatch = rememberDictionaryEtag(path, response);
   if (!response.ok) {
-    await refreshDictionaryOnConflict(response.status, dictionaryMatch);
+    await refreshDictionaryOnConflict(response.status, path);
     throw await readError(response, "Ошибка запроса");
   }
   if (response.status === 204) {
@@ -92,28 +90,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
-async function matchHeaders(name: string): Promise<Record<string, string>> {
-  if (!currentEtag(name)) {
-    await request<Dictionary>(`/api/v1/dictionaries/${name}`);
-  }
-  const etag = currentEtag(name);
-  return etag ? { "If-Match": etag } : {};
-}
-
 async function mutate<T>(
-  name: string,
   path: string,
   init: RequestInit,
+  op: IfMatchOp,
+  ctx: IfMatchContext,
 ): Promise<T> {
   const headers = {
     ...(init.headers as Record<string, string> | undefined),
-    ...(await matchHeaders(name)),
+    ...ifMatchFor(op, ctx),
   };
-  const result = await request<T>(path, { ...init, headers });
-  if (!(init.method === "DELETE" && path === `/api/v1/dictionaries/${name}`)) {
-    await request<Dictionary>(`/api/v1/dictionaries/${name}`);
-  }
-  return result;
+  return request<T>(path, { ...init, headers });
 }
 
 export const api = {
@@ -121,6 +108,19 @@ export const api = {
   listSchemas: () => request<{ items: { name: string }[] }>("/api/v1/schemas"),
   getDictionary: (name: string) =>
     request<Dictionary>(`/api/v1/dictionaries/${name}`),
+  getDictionarySnapshot: async (name: string) => {
+    const path = `/api/v1/dictionaries/${name}`;
+    const response = await http(path);
+    if (!response.ok) {
+      await refreshDictionaryOnConflict(response.status, path);
+      throw await readError(response, "Ошибка запроса");
+    }
+    const dictionary = (await response.json()) as Dictionary;
+    return {
+      ...dictionary,
+      etag: response.headers.get("ETag"),
+    };
+  },
   createDictionary: (payload: {
     name: string;
     schema: string;
@@ -138,9 +138,14 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
-  deleteDictionary: (name: string) =>
-    mutate<void>(name, `/api/v1/dictionaries/${name}`, { method: "DELETE" }),
-  updateSchema: (
+  deleteDictionary: (name: string, ctx: IfMatchContext = {}) =>
+    mutate<void>(
+      `/api/v1/dictionaries/${name}`,
+      { method: "DELETE" },
+      "deleteDictionary",
+      ctx,
+    ),
+  updateSchema: async (
     name: string,
     payload: {
       fields: FieldSchema[];
@@ -148,12 +153,27 @@ export const api = {
       description?: string;
       comment: string;
     },
-  ) =>
-    mutate<Dictionary>(name, `/api/v1/dictionaries/${name}/schema`, {
+    ctx: IfMatchContext = {},
+  ) => {
+    const path = `/api/v1/dictionaries/${name}/schema`;
+    const response = await http(path, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...ifMatchFor("updateSchema", ctx),
+      },
       body: JSON.stringify(payload),
-    }),
+    });
+    if (!response.ok) {
+      await refreshDictionaryOnConflict(response.status, path);
+      throw await readError(response, "Ошибка запроса");
+    }
+    const dictionary = (await response.json()) as Dictionary;
+    return {
+      ...dictionary,
+      etag: response.headers.get("ETag"),
+    };
+  },
   listRecords: (name: string, params: URLSearchParams) =>
     request<RecordPage>(
       `/api/v1/dictionaries/${name}/records?${params.toString()}`,
@@ -163,46 +183,65 @@ export const api = {
     values: Record<string, unknown>,
     comment: string,
     effectiveAt?: string,
+    ctx: IfMatchContext = {},
   ) =>
-    mutate(name, `/api/v1/dictionaries/${name}/records`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        values,
-        comment,
-        effective_at: effectiveAt || null,
-      }),
-    }),
+    mutate(
+      `/api/v1/dictionaries/${name}/records`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          values,
+          comment,
+          effective_at: effectiveAt || null,
+        }),
+      },
+      "insertRecord",
+      ctx,
+    ),
   updateRecord: (
     name: string,
     values: Record<string, unknown>,
     comment: string,
     effectiveAt?: string,
+    ctx: IfMatchContext = {},
   ) =>
-    mutate(name, `/api/v1/dictionaries/${name}/records`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        values,
-        comment,
-        effective_at: effectiveAt || null,
-      }),
-    }),
+    mutate(
+      `/api/v1/dictionaries/${name}/records`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          values,
+          comment,
+          effective_at: effectiveAt || null,
+        }),
+      },
+      "updateRecord",
+      ctx,
+    ),
   deleteRecord: (
     name: string,
     values: Record<string, unknown>,
     comment: string,
     effectiveAt?: string,
+    ctx: IfMatchContext = {},
+    op: IfMatchOp = "deleteRecord",
   ) =>
-    mutate<void>(name, `/api/v1/dictionaries/${name}/records`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        values,
-        comment,
-        effective_at: effectiveAt || null,
-      }),
-    }),
+    mutate<void>(
+      `/api/v1/dictionaries/${name}/records`,
+      {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          values,
+          comment,
+          effective_at: effectiveAt || null,
+        }),
+      },
+      op,
+      ctx,
+    ),
   recordHistory: ((
     name: string,
     key: Record<string, string>,
@@ -230,7 +269,6 @@ export const api = {
       method: "POST",
       body,
     });
-    rememberDictionaryEtag(path, response);
     if (!response.ok)
       throw await readError(response, "Не удалось разобрать файл");
     return (await response.json()) as ImportPreview;
@@ -250,7 +288,6 @@ export const api = {
       method: "POST",
       body,
     });
-    rememberDictionaryEtag(path, response);
     if (!response.ok)
       throw await readError(response, "Ошибка проверки импорта");
     return (await response.json()) as ImportValidation;
@@ -262,6 +299,7 @@ export const api = {
     mode: string,
     comment: string,
     effectiveAt?: string,
+    ctx: IfMatchContext = {},
   ) => {
     const body = new FormData();
     body.append("file", file);
@@ -273,13 +311,12 @@ export const api = {
     const response = await http(path, {
       method: "POST",
       headers: {
-        ...(await matchHeaders(name)),
+        ...ifMatchFor("commitImport", ctx),
       },
       body,
     });
-    const dictionaryMatch = rememberDictionaryEtag(path, response);
     if (!response.ok) {
-      await refreshDictionaryOnConflict(response.status, dictionaryMatch);
+      await refreshDictionaryOnConflict(response.status, path);
       if (response.status >= 500) {
         throw await readError(response, "Импорт отклонён");
       }
@@ -305,13 +342,11 @@ export const api = {
       if (rows) error.importErrors = rows;
       throw error;
     }
-    await request<Dictionary>(`/api/v1/dictionaries/${name}`);
     return (await response.json()) as ImportValidation;
   },
   exportRecords: async (name: string, fmt: "csv" | "xlsx") => {
     const path = `/api/v1/dictionaries/${name}/export?fmt=${fmt}`;
     const response = await http(path);
-    rememberDictionaryEtag(path, response);
     if (!response.ok)
       throw await readError(response, "Не удалось выгрузить файл");
     const blob = await response.blob();
@@ -328,10 +363,20 @@ export const api = {
     request<DiffResult>(
       `/api/v1/dictionaries/${name}/diff?left=${left}&right=${right}`,
     ),
-  rollback: (name: string, snapshot_id: string, comment: string) =>
-    mutate<Snapshot>(name, `/api/v1/dictionaries/${name}/rollback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ snapshot_id, comment }),
-    }),
+  rollback: (
+    name: string,
+    snapshot_id: string,
+    comment: string,
+    ctx: IfMatchContext = {},
+  ) =>
+    mutate<Snapshot>(
+      `/api/v1/dictionaries/${name}/rollback`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot_id, comment }),
+      },
+      "rollback",
+      ctx,
+    ),
 };

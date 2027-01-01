@@ -1,12 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
-import { api } from "@/shared/api/client";
-import type { Dictionary, Me } from "@/shared/api/types";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { fetchDictionaries } from "@/entities/dictionary/api";
+import { queryKeys } from "@/shared/api/queryKeys";
+import type { Me } from "@/shared/api/types";
 import { getBusinessTimezone, getPublicConfig } from "@/shared/auth/session";
 import { formatBusinessMoment } from "@/shared/lib/datetime";
 import { can } from "@/shared/lib/permissions";
 import { CatalogNav } from "@/features/catalog/CatalogNav";
 import { DictionaryDetail } from "@/features/dictionary/DictionaryDetail";
-import { CreateDictionaryForm } from "@/features/schema/CreateDictionaryForm";
+const CreateDictionaryForm = lazy(() =>
+  import("@/features/schema/CreateDictionaryForm").then((module) => ({
+    default: module.CreateDictionaryForm,
+  })),
+);
 import { AppFooter } from "@/features/shell/AppFooter";
 import { AppHeader } from "@/features/shell/AppHeader";
 import {
@@ -22,11 +28,25 @@ export function WorkspacePage({
   me: Me;
   onLogout: () => void | Promise<void>;
 }) {
-  const [items, setItems] = useState<Dictionary[]>([]);
+  const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState("");
-  const [refreshedAt, setRefreshedAt] = useState("");
+  const dictionariesQuery = useQuery({
+    queryKey: queryKeys.dictionaries(),
+    queryFn: fetchDictionaries,
+  });
+  const [actionError, setActionError] = useState("");
+  const error = actionError || dictionariesQuery.error?.message || "";
+  const items = useMemo(
+    () => dictionariesQuery.data ?? [],
+    [dictionariesQuery.data],
+  );
+  const refreshedAt = dictionariesQuery.dataUpdatedAt
+    ? formatBusinessMoment(
+        new Date(dictionariesQuery.dataUpdatedAt).toISOString(),
+        getBusinessTimezone(),
+      )
+    : "";
   const [catalogQuery, setCatalogQuery] = useState("");
   const [favorites, setFavorites] = useState<string[]>(() =>
     readFavorites(me.username),
@@ -43,18 +63,8 @@ export function WorkspacePage({
   const timeZone = getBusinessTimezone();
 
   async function reload() {
-    const list = await api.listDictionaries();
-    setItems(list);
-    setRefreshedAt(formatBusinessMoment(new Date().toISOString(), timeZone));
-    if (!selected && list[0]) setSelected(list[0].name);
+    await queryClient.invalidateQueries({ queryKey: queryKeys.dictionaries() });
   }
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load catalog on mount
-    reload().catch((err: Error) => setError(err.message));
-    // reload замыкает selected и timeZone; повторный запуск на каждом рендере сбрасывал бы каталог.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load catalog once on mount
-  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -80,9 +90,10 @@ export function WorkspacePage({
     return () => window.removeEventListener("keydown", onKey);
   }, [catalogOpen]);
 
+  const currentName = selected ?? items[0]?.name ?? null;
   const current = useMemo(
-    () => items.find((item) => item.name === selected) || null,
-    [items, selected],
+    () => items.find((item) => item.name === currentName) || null,
+    [items, currentName],
   );
 
   function chooseTheme(next: "ops" | "dark") {
@@ -114,7 +125,7 @@ export function WorkspacePage({
         onTheme={chooseTheme}
         onLogout={() => {
           Promise.resolve(onLogout()).catch((err: Error) =>
-            setError(err.message),
+            setActionError(err.message),
           );
         }}
         onHome={() => {
@@ -129,7 +140,7 @@ export function WorkspacePage({
         >
           <CatalogNav
             items={items}
-            selected={creating ? null : selected}
+            selected={creating ? null : currentName}
             query={catalogQuery}
             favorites={favorites}
             me={me}
@@ -164,14 +175,16 @@ export function WorkspacePage({
             </div>
           )}
           {creating && can(me.permissions, "dict.create") ? (
-            <CreateDictionaryForm
-              onCancel={() => setCreating(false)}
-              onCreated={async (name) => {
-                setCreating(false);
-                await reload();
-                setSelected(name);
-              }}
-            />
+            <Suspense fallback={<p role="status">Загрузка…</p>}>
+              <CreateDictionaryForm
+                onCancel={() => setCreating(false)}
+                onCreated={async (name) => {
+                  setCreating(false);
+                  await reload();
+                  setSelected(name);
+                }}
+              />
+            </Suspense>
           ) : current ? (
             <DictionaryDetail dictionary={current} me={me} onChanged={reload} />
           ) : (

@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { api } from "@/shared/api/client";
+import { queryKeys } from "@/shared/api/queryKeys";
 import type { FieldSchema } from "@/shared/api/types";
 import { emptyField } from "@/entities/dictionary/model/emptyField";
+import { fetchSchemas } from "@/entities/dictionary/api";
 import { SchemaEditor } from "@/features/schema/SchemaEditor";
 import { Button } from "@/shared/ui/button";
 import { FieldCombobox } from "@/shared/ui/combobox";
@@ -34,7 +37,6 @@ export function CreateDictionaryForm({
   const [description, setDescription] = useState("");
   const [schema, setSchema] = useState("");
   const [schemaInvalid, setSchemaInvalid] = useState(false);
-  const [schemas, setSchemas] = useState<string[]>([]);
   const [fields, setFields] = useState<FieldSchema[]>([
     { ...emptyField(), name: "code", primary_key: true, required: true },
     { ...emptyField(), name: "name", required: true },
@@ -44,21 +46,13 @@ export function CreateDictionaryForm({
   const [preset, setPreset] = useState("valid");
   const [validFrom, setValidFrom] = useState("valid_from_dttm");
   const [validTo, setValidTo] = useState("valid_to_dttm");
-
-  async function loadSchemas() {
-    const listed = await api.listSchemas();
-    const names = listed.items.map((item) => item.name);
-    setSchemas(names);
-    setSchema((current) =>
-      current && names.includes(current) ? current : defaultSchema(names),
-    );
-    setSchemaInvalid(false);
-  }
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load allowed schemas on mount
-    loadSchemas().catch((err: Error) => setError(err.message));
-  }, []);
+  const schemasQuery = useQuery({
+    queryKey: queryKeys.schemas(),
+    queryFn: fetchSchemas,
+  });
+  const schemas = (schemasQuery.data?.items ?? []).map((item) => item.name);
+  const selectedSchema =
+    schema && schemas.includes(schema) ? schema : defaultSchema(schemas);
 
   const noSchemas = schemas.length === 0;
 
@@ -75,7 +69,7 @@ export function CreateDictionaryForm({
         <FieldCombobox
           testId="dict-schema"
           items={schemas}
-          value={schema}
+          value={selectedSchema}
           onValueChange={setSchema}
           onInvalidChange={setSchemaInvalid}
           disabled={noSchemas}
@@ -178,14 +172,18 @@ export function CreateDictionaryForm({
           data-testid="create-submit"
           disabled={noSchemas}
           onClick={async () => {
-            if (schemaInvalid || !schema || !schemas.includes(schema)) {
+            if (
+              schemaInvalid ||
+              !selectedSchema ||
+              !schemas.includes(selectedSchema)
+            ) {
               setError("Выберите схему из списка.");
               return;
             }
             try {
               const created = await api.createDictionary({
                 name,
-                schema,
+                schema: selectedSchema,
                 title,
                 description,
                 fields,
@@ -198,7 +196,7 @@ export function CreateDictionaryForm({
               await onCreated(created.name);
             } catch (err) {
               setError((err as Error).message);
-              await loadSchemas().catch(() => undefined);
+              await schemasQuery.refetch().catch(() => undefined);
             }
           }}
         >

@@ -1,13 +1,18 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { fetchDictionary } from "@/entities/dictionary/api";
+import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
+import { fetchSnapshots } from "@/entities/snapshot/api";
+import { ApiError } from "@/shared/api/apiError";
 import { api } from "@/shared/api/client";
-import type { Dictionary, Me, Snapshot } from "@/shared/api/types";
+import type { IfMatchContext } from "@/shared/api/etag";
+import { queryKeys } from "@/shared/api/queryKeys";
+import { invalidateDictionaryQueries } from "@/shared/api/queryInvalidation";
+import type { Dictionary, Me } from "@/shared/api/types";
 import { getBusinessTimezone } from "@/shared/auth/session";
 import { formatBusinessMoment } from "@/shared/lib/datetime";
 import { can } from "@/shared/lib/permissions";
 import { RecordsPanel } from "@/features/records/RecordsPanel";
-import { SchemaEditor } from "@/features/schema/SchemaEditor";
-import { ImportPanel } from "@/features/import/ImportPanel";
-import { HistoryPanel } from "@/features/history/HistoryPanel";
 import { Button } from "@/shared/ui/button";
 import { Card, CardContent } from "@/shared/ui/card";
 import { ConfirmDialog } from "@/shared/ui/confirm-dialog";
@@ -18,6 +23,22 @@ import { DictionaryHeader } from "@/features/dictionary/DictionaryHeader";
 
 const SNAPSHOT_REASON = "Недоступно: открыт старый снимок, только чтение";
 
+const SchemaEditor = lazy(() =>
+  import("@/features/schema/SchemaEditor").then((module) => ({
+    default: module.SchemaEditor,
+  })),
+);
+const ImportPanel = lazy(() =>
+  import("@/features/import/ImportPanel").then((module) => ({
+    default: module.ImportPanel,
+  })),
+);
+const HistoryPanel = lazy(() =>
+  import("@/features/history/HistoryPanel").then((module) => ({
+    default: module.HistoryPanel,
+  })),
+);
+
 export function DictionaryDetail({
   dictionary,
   me,
@@ -27,11 +48,14 @@ export function DictionaryDetail({
   me: Me;
   onChanged: () => Promise<void>;
 }) {
+  const queryClient = useQueryClient();
+  const dictionaryQuery = useDictionaryQuery(dictionary.name);
   const [tab, setTab] = useState("records");
   const [fields, setFields] = useState(dictionary.fields);
   const [travel, setTravel] = useState<string | null>(null);
-  const [bannerSnapshots, setBannerSnapshots] = useState<Snapshot[]>([]);
   const [error, setError] = useState("");
+  const schemaMatch = useRef<IfMatchContext>({});
+  const deleteDictMatch = useRef<IfMatchContext>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteName, setDeleteName] = useState("");
   const [deleteImpact, setDeleteImpact] = useState<
@@ -43,6 +67,8 @@ export function DictionaryDetail({
   const [importHintOpen, setImportHintOpen] = useState(false);
   const restoreFocus = useRef(false);
   const deleteSeq = useRef(0);
+  const schemaSaveLock = useRef(false);
+  const pendingCreate = useRef(false);
   const importReasonId = useId();
   const snapshotOpen = Boolean(travel);
   const timeZone = getBusinessTimezone();
@@ -52,8 +78,9 @@ export function DictionaryDetail({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- keep current reset timing
     setFields(dictionary.fields);
     setTravel(null);
-    setBannerSnapshots([]);
     setError("");
+    schemaMatch.current = {};
+    deleteDictMatch.current = {};
     setCreateRequest(0);
     setSchemaSaving(false);
     setImportHintOpen(false);
@@ -70,25 +97,15 @@ export function DictionaryDetail({
     deleteSeq.current += 1;
   }, [dictionary.name]);
 
-  useEffect(() => {
-    if (!travel) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear banner when leaving a snapshot
-      setBannerSnapshots([]);
-      return;
-    }
-    let cancelled = false;
-    api
-      .listSnapshots(dictionary.name)
-      .then((items) => {
-        if (!cancelled) setBannerSnapshots(items);
-      })
-      .catch(() => {
-        if (!cancelled) setBannerSnapshots([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [travel, dictionary.name]);
+  const bannerQuery = useQuery({
+    queryKey: queryKeys.snapshots(dictionary.name),
+    queryFn: () => fetchSnapshots(dictionary.name),
+    enabled: Boolean(travel),
+  });
+  const bannerSnapshots =
+    travel && !bannerQuery.isError && !bannerQuery.isFetching
+      ? (bannerQuery.data ?? [])
+      : [];
 
   useEffect(() => {
     if (travel !== null || !restoreFocus.current) return;
@@ -103,14 +120,90 @@ export function DictionaryDetail({
     document.querySelector<HTMLElement>('[data-testid="tab-records"]')?.focus();
   }, [travel]);
 
+  function freezeSchemaMatch() {
+    if (!schemaMatch.current.etag && dictionaryQuery.data?.etag) {
+      schemaMatch.current = { etag: dictionaryQuery.data.etag };
+    }
+  }
+
+  function applyTab(value: string) {
+    if (value === "import" && !can(me.permissions, "dict.import")) return;
+    if (value === "import" && snapshotOpen) return;
+    if (value === "schema") {
+      schemaMatch.current = {};
+      freezeSchemaMatch();
+    }
+    setTab(value);
+  }
+
+  async function refreshMatchOnConflict(
+    err: unknown,
+    target: { current: IfMatchContext },
+  ) {
+    if (!(err instanceof ApiError) || err.status !== 412) return;
+    const refreshed = await dictionaryQuery.refetch();
+    target.current = { etag: refreshed.data?.etag };
+  }
+
+  const schemaMutation = useMutation({
+    mutationFn: async () => {
+      const updated = await api.updateSchema(
+        dictionary.name,
+        {
+          fields,
+          comment: "изменение схемы",
+        },
+        schemaMatch.current,
+      );
+      if (updated.etag) {
+        queryClient.setQueryData(
+          queryKeys.dictionary(dictionary.name),
+          updated,
+        );
+        schemaMatch.current = { etag: updated.etag };
+      }
+      return updated;
+    },
+    onSuccess: async () => {
+      await invalidateDictionaryQueries(queryClient, dictionary.name);
+      await onChanged();
+    },
+  });
+
+  const deleteDictionaryMutation = useMutation({
+    mutationFn: () =>
+      api.deleteDictionary(dictionary.name, deleteDictMatch.current),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.dictionaries(),
+      });
+      await onChanged();
+    },
+  });
+
+  useEffect(() => {
+    if (tab !== "schema") return;
+    if (!schemaMatch.current.etag && dictionaryQuery.data?.etag) {
+      schemaMatch.current = { etag: dictionaryQuery.data.etag };
+    }
+  }, [tab, dictionaryQuery.data?.etag]);
+
+  useEffect(() => {
+    if (!confirmDelete || deleteDictMatch.current.etag) return;
+    if (dictionaryQuery.data?.etag) {
+      deleteDictMatch.current = { etag: dictionaryQuery.data.etag };
+    }
+  }, [confirmDelete, dictionaryQuery.data?.etag]);
+
   function openDelete() {
     const seq = ++deleteSeq.current;
+    deleteDictMatch.current = { etag: dictionaryQuery.data?.etag };
     setConfirmDelete(true);
     setDeleteName("");
     setDeleteImpact({ status: "loading" });
     void Promise.allSettled([
-      api.getDictionary(dictionary.name),
-      api.listSnapshots(dictionary.name),
+      fetchDictionary(dictionary.name),
+      fetchSnapshots(dictionary.name),
     ]).then(([dictResult, snapResult]) => {
       if (seq !== deleteSeq.current) return;
       setDeleteImpact({
@@ -155,6 +248,10 @@ export function DictionaryDetail({
         }}
         onAdd={() => {
           setTab("records");
+          if (schemaSaveLock.current) {
+            pendingCreate.current = true;
+            return;
+          }
           setCreateRequest((current) => current + 1);
         }}
         onDelete={openDelete}
@@ -182,14 +279,7 @@ export function DictionaryDetail({
           {error}
         </div>
       )}
-      <Tabs
-        value={tab}
-        onValueChange={(value) => {
-          if (value === "import" && !can(me.permissions, "dict.import")) return;
-          if (value === "import" && snapshotOpen) return;
-          setTab(value);
-        }}
-      >
+      <Tabs value={tab} onValueChange={applyTab}>
         <TabsList>
           <TabsTrigger data-testid="tab-records" value="records">
             Записи
@@ -296,15 +386,17 @@ export function DictionaryDetail({
                     </span>
                   </p>
                 )}
-                <SchemaEditor
-                  fields={fields.filter((field) => !field.system)}
-                  onChange={setFields}
-                  readOnly={
-                    !can(me.permissions, "dict.schema") ||
-                    schemaSaving ||
-                    snapshotOpen
-                  }
-                />
+                <Suspense fallback={<p role="status">Загрузка…</p>}>
+                  <SchemaEditor
+                    fields={fields.filter((field) => !field.system)}
+                    onChange={setFields}
+                    readOnly={
+                      !can(me.permissions, "dict.schema") ||
+                      schemaSaving ||
+                      snapshotOpen
+                    }
+                  />
+                </Suspense>
                 {can(me.permissions, "dict.schema") && (
                   <DisabledHint disabled={snapshotOpen} action="Сбросить">
                     <Button
@@ -329,18 +421,23 @@ export function DictionaryDetail({
                       data-testid="save-schema"
                       disabled={schemaSaving || snapshotOpen}
                       onClick={async () => {
+                        schemaSaveLock.current = true;
                         setSchemaSaving(true);
                         setError("");
                         try {
-                          await api.updateSchema(dictionary.name, {
-                            fields,
-                            comment: "изменение схемы",
-                          });
-                          await onChanged();
+                          if (!schemaMatch.current.etag) freezeSchemaMatch();
+                          await schemaMutation.mutateAsync();
                         } catch (err) {
+                          await refreshMatchOnConflict(err, schemaMatch);
                           setError((err as Error).message);
                         } finally {
+                          schemaSaveLock.current = false;
                           setSchemaSaving(false);
+                          if (pendingCreate.current) {
+                            pendingCreate.current = false;
+                            setTab("records");
+                            setCreateRequest((current) => current + 1);
+                          }
                         }
                       }}
                     >
@@ -357,20 +454,24 @@ export function DictionaryDetail({
             </TabsContent>
             <TabsContent value="import">
               {can(me.permissions, "dict.import") && (
-                <ImportPanel dictionary={dictionary} onDone={onChanged} />
+                <Suspense fallback={<p role="status">Загрузка…</p>}>
+                  <ImportPanel dictionary={dictionary} onDone={onChanged} />
+                </Suspense>
               )}
             </TabsContent>
             <TabsContent value="history" forceMount hidden={tab !== "history"}>
-              <HistoryPanel
-                name={dictionary.name}
-                me={me}
-                snapshotId={travel}
-                active={tab === "history"}
-                onTravel={(id) => {
-                  setTravel(id);
-                  setTab("records");
-                }}
-              />
+              <Suspense fallback={<p role="status">Загрузка…</p>}>
+                <HistoryPanel
+                  name={dictionary.name}
+                  me={me}
+                  snapshotId={travel}
+                  active={tab === "history"}
+                  onTravel={(id) => {
+                    setTravel(id);
+                    setTab("records");
+                  }}
+                />
+              </Suspense>
             </TabsContent>
           </CardContent>
         </Card>
@@ -395,10 +496,10 @@ export function DictionaryDetail({
           if (!deleteReady || !deleteNameMatches) return;
           setConfirmDelete(false);
           setDeleteName("");
-          api
-            .deleteDictionary(dictionary.name)
-            .then(onChanged)
-            .catch((err: Error) => setError(err.message));
+          deleteDictionaryMutation.mutateAsync().catch(async (err: Error) => {
+            await refreshMatchOnConflict(err, deleteDictMatch);
+            setError(err.message);
+          });
         }}
       >
         <div data-testid="delete-dict-impact" className="text-sm">

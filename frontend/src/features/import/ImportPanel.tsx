@@ -1,6 +1,11 @@
-import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
+import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
+import { ApiError } from "@/shared/api/apiError";
 import { api } from "@/shared/api/client";
+import type { IfMatchContext } from "@/shared/api/etag";
+import { invalidateDictionaryQueries } from "@/shared/api/queryInvalidation";
 import type {
   Dictionary,
   ImportPreview,
@@ -35,6 +40,30 @@ export function ImportPanel({
   const [validation, setValidation] = useState<ImportValidation | null>(null);
   const [error, setError] = useState("");
   const [effectiveAt, setEffectiveAt] = useState("");
+  const queryClient = useQueryClient();
+  const dictionaryQuery = useDictionaryQuery(dictionary.name);
+  const commitMatch = useRef<IfMatchContext>({});
+  const commitMutation = useMutation({
+    mutationFn: (input: {
+      file: File;
+      mapping: Record<string, string>;
+      mode: string;
+      effectiveAt: string;
+    }) =>
+      api.commitImport(
+        dictionary.name,
+        input.file,
+        input.mapping,
+        input.mode,
+        "импорт",
+        input.effectiveAt,
+        commitMatch.current,
+      ),
+    onSuccess: async () => {
+      await invalidateDictionaryQueries(queryClient, dictionary.name);
+      await onDone();
+    },
+  });
   const fieldOptions = [
     { value: "__none", label: "—" },
     ...dictionary.fields
@@ -132,14 +161,19 @@ export function ImportPanel({
               onClick={async () => {
                 if (!file) return;
                 try {
-                  setValidation(
-                    await api.validateImport(
-                      dictionary.name,
-                      file,
-                      mapping,
-                      mode,
-                    ),
+                  const result = await api.validateImport(
+                    dictionary.name,
+                    file,
+                    mapping,
+                    mode,
                   );
+                  setValidation(result);
+                  if (result.valid) {
+                    const snapshot =
+                      dictionaryQuery.data ??
+                      (await dictionaryQuery.refetch()).data;
+                    commitMatch.current = { etag: snapshot?.etag };
+                  }
                   setError("");
                 } catch (err) {
                   setError((err as Error).message);
@@ -160,16 +194,18 @@ export function ImportPanel({
                   return;
                 }
                 try {
-                  await api.commitImport(
-                    dictionary.name,
+                  if (!commitMatch.current.etag) {
+                    commitMatch.current = {
+                      etag: dictionaryQuery.data?.etag,
+                    };
+                  }
+                  await commitMutation.mutateAsync({
                     file,
                     mapping,
                     mode,
-                    "импорт",
-                    effective || "",
-                  );
+                    effectiveAt: effective || "",
+                  });
                   toast.success("Импорт выполнен");
-                  await onDone();
                 } catch (err) {
                   const rows = (
                     err as Error & {
@@ -185,6 +221,10 @@ export function ImportPanel({
                       errors: rows,
                     });
                   } else {
+                    if (err instanceof ApiError && err.status === 412) {
+                      const refreshed = await dictionaryQuery.refetch();
+                      commitMatch.current = { etag: refreshed.data?.etag };
+                    }
                     setError((err as Error).message);
                   }
                 }

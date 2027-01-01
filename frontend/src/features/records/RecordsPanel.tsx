@@ -1,7 +1,18 @@
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
+import { fetchRecordHistory, fetchRecords } from "@/entities/record/api";
 import { api } from "@/shared/api/client";
 import { ApiError } from "@/shared/api/apiError";
+import type { IfMatchContext } from "@/shared/api/etag";
+import { queryKeys, type RecordsParams } from "@/shared/api/queryKeys";
+import { invalidateDictionaryQueries } from "@/shared/api/queryInvalidation";
 import type { Dictionary, Me } from "@/shared/api/types";
 import {
   businessMomentToUtc,
@@ -92,24 +103,24 @@ export function RecordsPanel({
   const [sortBy, setSortBy] = useState(dictionary.fields[0]?.name || "");
   const [sortDir, setSortDir] = useState("asc");
   const [page, setPage] = useState(1);
-  const [rows, setRows] = useState<Record<string, unknown>[]>([]);
-  const [total, setTotal] = useState(0);
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [appliedFilterField, setAppliedFilterField] = useState(
+    dictionary.fields[0]?.name || "",
+  );
+  const [appliedFilterValue, setAppliedFilterValue] = useState("");
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
   const [effectiveAt, setEffectiveAt] = useState("");
   const [asOfMode, setAsOfMode] = useState<"date" | "datetime">("date");
   const [asOfDate, setAsOfDate] = useState("");
   const [asOfDttm, setAsOfDttm] = useState("");
-  const [history, setHistory] = useState<Record<string, unknown>[] | null>(
-    null,
-  );
-  const [dayHistory, setDayHistory] = useState<DayEnvelope[] | null>(null);
   const [historyMode, setHistoryMode] = useState<"version" | "day">("version");
+  const [historyRequestMode, setHistoryRequestMode] = useState<
+    "version" | "day"
+  >("version");
   const [historyKey, setHistoryKey] = useState<Record<string, string> | null>(
     null,
   );
-  const [historyError, setHistoryError] = useState("");
   const [saving, setSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Record<
     string,
@@ -153,10 +164,42 @@ export function RecordsPanel({
     }
   });
   const savingRef = useRef(false);
-  const loadSeq = useRef(0);
-  const historySeq = useRef(0);
-  const loadRef = useRef<() => Promise<void>>(async () => undefined);
+  const recordMatch = useRef<IfMatchContext>({});
+  const deleteMatch = useRef<IfMatchContext>({});
+  const bulkMatch = useRef<IfMatchContext>({});
+  const [settledPage, setSettledPage] = useState(1);
+  const [heldHistory, setHeldHistory] = useState<unknown>(null);
+  const queryClient = useQueryClient();
   const pageSize = 10;
+  const saveMutation = useMutation({
+    mutationFn: async (input: {
+      mode: "create" | "edit";
+      payload: Record<string, unknown>;
+      effective: string;
+      ctx: IfMatchContext;
+    }) =>
+      input.mode === "create"
+        ? api.insertRecord(
+            dictionary.name,
+            input.payload,
+            "добавление",
+            input.effective,
+            input.ctx,
+          )
+        : api.updateRecord(
+            dictionary.name,
+            input.payload,
+            "изменение",
+            input.effective,
+            input.ctx,
+          ),
+    onSuccess: async () => {
+      await invalidateDictionaryQueries(queryClient, dictionary.name);
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.snapshots(dictionary.name),
+      });
+    },
+  });
   const canWrite = can(me.permissions, "dict.write_records");
   const writable = canWrite && !snapshotId;
   const businessFields = useMemo(
@@ -241,6 +284,7 @@ export function RecordsPanel({
   function closePanel() {
     panelSession.current += 1;
     setPanelOpen(false);
+    recordMatch.current = {};
     setDraft({});
     setEditingKey(null);
     setEffectiveAt("");
@@ -274,6 +318,8 @@ export function RecordsPanel({
     setError("");
     invalidDates.current = {};
     initialDraft.current = draftSignature({}, "");
+    recordMatch.current = {};
+    freezeMatch(recordMatch);
     setPanelOpen(true);
   }
 
@@ -306,6 +352,7 @@ export function RecordsPanel({
     setError("");
     invalidDates.current = {};
     initialDraft.current = draftSignature(next, "");
+    freezeMatch(recordMatch);
     setPanelOpen(true);
   }
 
@@ -333,50 +380,29 @@ export function RecordsPanel({
     return displayValue(field, value);
   }
   function closeHistory() {
-    historySeq.current += 1;
-    setHistory(null);
-    setDayHistory(null);
     setHistoryKey(null);
     setHistoryMode("version");
-    setHistoryError("");
+    setHistoryRequestMode("version");
   }
   function loadHistory(
     key: Record<string, string>,
     granularity: "version" | "day",
-    openPanel = false,
   ) {
-    const seq = ++historySeq.current;
-    const request =
-      granularity === "day"
-        ? api.recordHistory(dictionary.name, key, "day")
-        : api.recordHistory(dictionary.name, key);
-    request
-      .then((rows) => {
-        if (seq !== historySeq.current) return;
-        setHistoryError("");
-        if (granularity === "day") {
-          setHistoryMode("day");
-          setDayHistory(rows as DayEnvelope[]);
-          return;
-        }
-        setHistoryMode("version");
-        setDayHistory(null);
-        setHistory(rows as Record<string, unknown>[]);
-      })
-      .catch((err: Error) => {
-        if (seq !== historySeq.current) return;
-        if (openPanel) setError(err.message);
-        else setHistoryError(err.message);
+    const sameKey =
+      historyKey !== null &&
+      historyRequestMode === granularity &&
+      JSON.stringify(historyKey) === JSON.stringify(key);
+    setHistoryKey(key);
+    setHistoryRequestMode(granularity);
+    if (sameKey) {
+      void queryClient.refetchQueries({
+        queryKey: queryKeys.recordHistory(
+          dictionary.name,
+          `${granularity}:${Object.values(key).join("/")}`,
+        ),
       });
+    }
   }
-  const historyFields =
-    historyMode === "day"
-      ? dictionary.fields.filter(
-          (field) =>
-            field.name !== dictionary.valid_from_column &&
-            field.name !== dictionary.valid_to_column,
-        )
-      : dictionary.fields;
   const tableFields = dictionary.historized
     ? dictionary.fields.filter(
         (field) =>
@@ -390,7 +416,120 @@ export function RecordsPanel({
     (field) => field.primary_key || !hiddenColumns.includes(field.name),
   );
   const cellPad = density === "compact" ? "py-1" : "py-2";
-  const filteredEmpty = total === 0 && Boolean(search || filterValue);
+  const dictionaryQuery = useDictionaryQuery(dictionary.name);
+  const asOfDttmUtc =
+    asOfMode === "datetime" && asOfDttm
+      ? businessMomentToUtc(asOfDttm, getBusinessTimezone()) || ""
+      : "";
+  const recordsParams: RecordsParams = {
+    page,
+    search: appliedSearch,
+    filter_field: appliedFilterValue ? appliedFilterField : "",
+    filter_value: appliedFilterValue,
+    sort_by: sortBy,
+    sort_dir: sortDir === "desc" ? "desc" : "asc",
+    snapshot_id: snapshotId ? String(snapshotId) : "",
+    as_of_date: asOfMode === "date" ? asOfDate : "",
+    as_of_dttm: asOfDttmUtc,
+  };
+  const recordsQuery = useQuery({
+    queryKey: queryKeys.records(dictionary.name, recordsParams),
+    queryFn: () => fetchRecords(dictionary.name, recordsParams),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === dictionary.name ? previousData : undefined,
+  });
+  const historyQuery = useQuery({
+    queryKey: queryKeys.recordHistory(
+      dictionary.name,
+      historyKey
+        ? `${historyRequestMode}:${Object.values(historyKey).join("/")}`
+        : "",
+    ),
+    queryFn: () =>
+      fetchRecordHistory(dictionary.name, historyKey ?? {}, historyRequestMode),
+    enabled: historyKey !== null,
+    placeholderData: keepPreviousData,
+  });
+  const historyDisplayMode =
+    historyKey && historyQuery.isSuccess && !historyQuery.isPlaceholderData
+      ? historyRequestMode
+      : historyMode;
+  const historyFields =
+    historyDisplayMode === "day"
+      ? dictionary.fields.filter(
+          (field) =>
+            field.name !== dictionary.valid_from_column &&
+            field.name !== dictionary.valid_to_column,
+        )
+      : dictionary.fields;
+  if (
+    recordsQuery.isSuccess &&
+    !recordsQuery.isPlaceholderData &&
+    settledPage !== page
+  ) {
+    setSettledPage(page);
+  }
+  if (
+    historyQuery.data &&
+    !historyQuery.isPlaceholderData &&
+    heldHistory !== historyQuery.data
+  ) {
+    setHeldHistory(historyQuery.data);
+  }
+  if (
+    historyQuery.isSuccess &&
+    !historyQuery.isPlaceholderData &&
+    historyMode !== historyRequestMode
+  ) {
+    setHistoryMode(historyRequestMode);
+  }
+  if (!historyKey && heldHistory !== null) {
+    setHeldHistory(null);
+  }
+  const statusPage = recordsQuery.isError ? settledPage : page;
+  const pageData =
+    !recordsQuery.isFetchedAfterMount && !recordsQuery.isPlaceholderData
+      ? undefined
+      : (recordsQuery.data ??
+        (recordsQuery.isError
+          ? queryClient.getQueryData<typeof recordsQuery.data>(
+              queryKeys.records(dictionary.name, {
+                ...recordsParams,
+                page: settledPage,
+              }),
+            )
+          : undefined));
+  const rows = pageData?.items ?? [];
+  const total = pageData?.total ?? 0;
+  const loading =
+    recordsQuery.isFetching &&
+    !recordsQuery.isPlaceholderData &&
+    !recordsQuery.isError;
+  const historyPayload =
+    historyQuery.data ?? (historyQuery.isError ? heldHistory : undefined);
+  const history =
+    historyDisplayMode === "version"
+      ? ((historyPayload as Record<string, unknown>[] | undefined) ?? null)
+      : null;
+  const dayHistory =
+    historyDisplayMode === "day"
+      ? ((historyPayload as DayEnvelope[] | undefined) ?? null)
+      : null;
+  const historyOpen =
+    historyKey !== null &&
+    (historyQuery.isSuccess ||
+      heldHistory !== null ||
+      historyQuery.isPlaceholderData);
+  const historyError = historyQuery.error?.message ?? "";
+  const listError =
+    error ||
+    recordsQuery.error?.message ||
+    dictionaryQuery.error?.message ||
+    (historyQuery.isError && !historyOpen
+      ? (historyQuery.error?.message ?? "")
+      : "");
+  const filteredEmpty =
+    total === 0 && Boolean(appliedSearch || appliedFilterValue);
   function rowKey(row: Record<string, unknown>) {
     return businessFields
       .filter((field) => field.primary_key)
@@ -412,81 +551,45 @@ export function RecordsPanel({
     label: field.name,
   }));
 
-  async function load(overrides?: {
-    search?: string;
-    filterValue?: string;
-    page?: number;
-  }) {
-    const nextSearch = overrides?.search ?? search;
-    const nextFilter = overrides?.filterValue ?? filterValue;
-    const nextPage = overrides?.page ?? page;
-    const params = new URLSearchParams({
-      page: String(nextPage),
-      page_size: String(pageSize),
-      sort_dir: sortDir,
-    });
-    if (nextSearch) params.set("search", nextSearch);
-    if (sortBy) params.set("sort_by", sortBy);
-    if (filterField && nextFilter) {
-      params.set("filter_field", filterField);
-      params.set("filter_value", nextFilter);
-    }
-    if (snapshotId) params.set("snapshot_id", String(snapshotId));
-    if (asOfMode === "date" && asOfDate) params.set("as_of_date", asOfDate);
-    const seq = ++loadSeq.current;
-    setLoading(true);
-    try {
-      if (asOfMode === "datetime" && asOfDttm) {
-        const utc = businessMomentToUtc(asOfDttm, getBusinessTimezone());
-        if (!utc) return;
-        params.set("as_of_dttm", utc);
-      }
-      const data = await api.listRecords(dictionary.name, params);
-      if (seq !== loadSeq.current) return;
-      setError("");
-      setRows(data.items);
-      setTotal(data.total);
-      setSelectedKeys([]);
-      setOpenActions(null);
-      setError("");
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
-    }
+  function freezeMatch(target: { current: IfMatchContext }) {
+    target.current = { etag: dictionaryQuery.data?.etag };
   }
-  // Асинхронные обработчики читают актуальную load; запись в ref после рендера дала бы устаревшее замыкание.
-  // eslint-disable-next-line react-hooks/refs -- keep latest load for event handlers
-  loadRef.current = load;
 
-  async function goToPage(next: number) {
-    try {
-      await load({ page: next });
-      setPage(next);
-    } catch (err) {
-      setError((err as Error).message);
-    }
+  async function refreshFrozenMatch(target: { current: IfMatchContext }) {
+    const refreshed = await dictionaryQuery.refetch();
+    target.current = { etag: refreshed.data?.etag };
+  }
+
+  function applyFilters() {
+    const unchanged =
+      appliedSearch === search &&
+      appliedFilterField === filterField &&
+      appliedFilterValue === filterValue &&
+      page === 1;
+    setAppliedSearch(search);
+    setAppliedFilterField(filterField);
+    setAppliedFilterValue(filterValue);
+    setPage(1);
+    setSelectedKeys([]);
+    setOpenActions(null);
+    if (unchanged) void recordsQuery.refetch();
+  }
+
+  function goToPage(next: number) {
+    setAppliedSearch(search);
+    setAppliedFilterField(filterField);
+    setAppliedFilterValue(filterValue);
+    setPage(next);
+    setSelectedKeys([]);
+    setOpenActions(null);
   }
 
   useEffect(() => {
-    api
-      .getDictionary(dictionary.name)
-      .catch((err: Error) => setError(err.message));
-  }, [dictionary.name, dictionary.current_snapshot_id]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reload records for the current table slice
-    load().catch((err: Error) => setError(err.message));
-    // load замыкает search/filter и меняется каждый рендер; эффект держит текущий набор зависимостей среза.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on table slice fields only
-  }, [
-    dictionary.name,
-    page,
-    sortBy,
-    sortDir,
-    snapshotId,
-    asOfMode,
-    asOfDate,
-    asOfDttm,
-  ]);
+    if (!panelOpen) return;
+    if (!recordMatch.current.etag && dictionaryQuery.data?.etag) {
+      recordMatch.current = { etag: dictionaryQuery.data.etag };
+    }
+  }, [panelOpen, dictionaryQuery.data?.etag]);
 
   useEffect(() => {
     localStorage.setItem("dict-density", density);
@@ -527,6 +630,9 @@ export function RecordsPanel({
   }, [panelOpen]);
 
   function sortByColumn(name: string) {
+    setAppliedSearch(search);
+    setAppliedFilterField(filterField);
+    setAppliedFilterValue(filterValue);
     if (sortBy === name)
       setSortDir((current) => (current === "asc" ? "desc" : "asc"));
     else {
@@ -539,10 +645,9 @@ export function RecordsPanel({
   function resetSearch() {
     setSearch("");
     setFilterValue("");
+    setAppliedSearch("");
+    setAppliedFilterValue("");
     setPage(1);
-    load({ search: "", filterValue: "", page: 1 }).catch((err: Error) =>
-      setError(err.message),
-    );
   }
 
   return (
@@ -556,8 +661,7 @@ export function RecordsPanel({
           className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            setPage(1);
-            load().catch((err: Error) => setError(err.message));
+            applyFilters();
           }}
         >
           <label className="flex flex-col gap-1 text-sm text-muted-foreground">
@@ -680,17 +784,17 @@ export function RecordsPanel({
           </Popover>
         </div>
       </div>
-      {error && (
+      {listError && (
         <div className="flex flex-wrap items-center gap-2">
           <div className="text-destructive" data-testid="records-error">
-            {error}
+            {listError}
           </div>
           <Button
             type="button"
             variant="secondary"
             data-testid="records-retry"
             onClick={() => {
-              load().catch((err: Error) => setError(err.message));
+              void recordsQuery.refetch();
             }}
           >
             Повторить
@@ -719,7 +823,7 @@ export function RecordsPanel({
         )}
       <Sheet
         modal={false}
-        open={history !== null}
+        open={historyOpen}
         onOpenChange={(open) => {
           if (!open) closeHistory();
         }}
@@ -728,6 +832,7 @@ export function RecordsPanel({
           overlayClassName="inset-x-0 top-14 bottom-0"
           className="overflow-y-auto data-[side=right]:inset-y-auto data-[side=right]:top-14 data-[side=right]:bottom-0 data-[side=right]:h-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl"
           data-testid="record-history"
+          onFocusOutside={(event) => event.preventDefault()}
         >
           <SheetHeader>
             <SheetTitle>Версии записи</SheetTitle>
@@ -774,14 +879,14 @@ export function RecordsPanel({
           >
             <TableHeader>
               <TableRow>
-                {historyMode === "day" && <TableHead>День</TableHead>}
+                {historyDisplayMode === "day" && <TableHead>День</TableHead>}
                 {historyFields.map((field) => (
                   <TableHead key={field.name}>{field.name}</TableHead>
                 ))}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {historyMode === "day"
+              {historyDisplayMode === "day"
                 ? collapseDayHistory(
                     dayHistory ?? [],
                     dictionary.valid_from_column || "valid_from_dttm",
@@ -874,6 +979,8 @@ export function RecordsPanel({
               variant="destructive"
               disabled={!writable}
               onClick={() => {
+                bulkMatch.current = {};
+                freezeMatch(bulkMatch);
                 setPendingBulkDelete(true);
               }}
             >
@@ -1074,10 +1181,7 @@ export function RecordsPanel({
                                   String(row[field.name] ?? ""),
                                 ]),
                             );
-                            setHistoryKey(key);
-                            setHistoryMode("version");
-                            setDayHistory(null);
-                            loadHistory(key, "version", true);
+                            loadHistory(key, "version");
                           }}
                         >
                           Версии
@@ -1096,6 +1200,8 @@ export function RecordsPanel({
                             setOpenActions(null);
                             setDeleteKey("");
                             setDeleteEffectiveAt("");
+                            deleteMatch.current = {};
+                            freezeMatch(deleteMatch);
                             setPendingDelete(row);
                           }}
                         >
@@ -1124,7 +1230,7 @@ export function RecordsPanel({
             className="text-sm text-muted-foreground"
             data-testid="page-status"
           >
-            Стр. {page} · {total} записей
+            Стр. {statusPage} · {total} записей
           </span>
           <Button
             variant="secondary"
@@ -1188,35 +1294,28 @@ export function RecordsPanel({
           setFieldErrors({});
           setSummaryErrors([]);
           const payload = editingKey ? { ...draft, ...editingKey } : draft;
-          const request =
-            panelMode === "create"
-              ? api.insertRecord(
-                  dictionary.name,
-                  payload,
-                  "добавление",
-                  effective,
-                )
-              : api.updateRecord(
-                  dictionary.name,
-                  payload,
-                  "изменение",
-                  effective,
-                );
+          if (!recordMatch.current.etag) freezeMatch(recordMatch);
+          const request = saveMutation.mutateAsync({
+            mode: panelMode,
+            payload,
+            effective,
+            ctx: recordMatch.current,
+          });
           request
-            .then(() => {
+            .then(async () => {
               if (seq !== saveSeq.current || session !== panelSession.current)
                 return;
               closePanel();
               toast.success("Запись сохранена");
               savingRef.current = false;
               setSaving(false);
-              return loadRef
-                .current()
-                .catch((err: Error) => setError(err.message));
             })
-            .catch((err: Error) => {
+            .catch(async (err: Error) => {
               if (seq !== saveSeq.current || session !== panelSession.current)
                 return;
+              if (err instanceof ApiError && err.status === 412) {
+                await refreshFrozenMatch(recordMatch);
+              }
               showPanelErrors(err);
             })
             .finally(() => {
@@ -1255,10 +1354,25 @@ export function RecordsPanel({
           setDeleteKey("");
           const effective = parseEffective(deleteEffectiveAt, setError);
           if (effective === null) return;
+          if (!deleteMatch.current.etag) freezeMatch(deleteMatch);
           api
-            .deleteRecord(dictionary.name, row, "удаление", effective)
-            .then(() => loadRef.current())
-            .catch((err: Error) => setError(err.message));
+            .deleteRecord(
+              dictionary.name,
+              row,
+              "удаление",
+              effective,
+              deleteMatch.current,
+            )
+            .then(async () => {
+              setSelectedKeys([]);
+              await invalidateDictionaryQueries(queryClient, dictionary.name);
+            })
+            .catch(async (err: Error) => {
+              if (err instanceof ApiError && err.status === 412) {
+                await refreshFrozenMatch(deleteMatch);
+              }
+              setError(err.message);
+            });
         }}
       >
         <label className="flex flex-col gap-1 text-sm">
@@ -1303,21 +1417,30 @@ export function RecordsPanel({
           if (effective === null) return;
           void (async () => {
             try {
+              if (!bulkMatch.current.etag) freezeMatch(bulkMatch);
               for (const row of chosen) {
                 await api.deleteRecord(
                   dictionary.name,
                   row,
                   "удаление",
                   effective,
+                  bulkMatch.current,
+                  "bulkDelete",
                 );
+                const refreshed = await dictionaryQuery.refetch();
+                bulkMatch.current = { etag: refreshed.data?.etag };
               }
               setSelectedKeys([]);
-              await loadRef.current();
+              await invalidateDictionaryQueries(queryClient, dictionary.name);
             } catch (err) {
               try {
-                await loadRef.current();
+                await invalidateDictionaryQueries(queryClient, dictionary.name);
+                setSelectedKeys([]);
               } catch {
                 /* list stays as-is if reload fails */
+              }
+              if (err instanceof ApiError && err.status === 412) {
+                await refreshFrozenMatch(bulkMatch);
               }
               setError(
                 err instanceof Error

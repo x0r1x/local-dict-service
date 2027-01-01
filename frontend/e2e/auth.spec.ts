@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { login, users } from "./helpers";
+import { expectKeycloakLoginForm, login, users } from "./helpers";
 
 test("вход администратора, пользователя и наблюдателя", async ({ page }) => {
   for (const account of [users.admin, users.user, users.viewer]) {
@@ -14,7 +14,7 @@ test("вход администратора, пользователя и наб�
           : "Наблюдатель",
     );
     await page.getByTestId("logout").click();
-    await expect(page.locator("#username")).toBeVisible();
+    await expectKeycloakLoginForm(page);
   }
 });
 
@@ -31,7 +31,7 @@ test("выход завершает сессию, повторный вход н
   await login(page, "admin", "admin");
   await page.getByTestId("user-menu").click();
   await page.getByTestId("logout").click();
-  await expect(page.locator("#username")).toBeVisible();
+  await expectKeycloakLoginForm(page);
   await page.goto("/");
   await expect(page.locator("#username")).toBeVisible();
 });

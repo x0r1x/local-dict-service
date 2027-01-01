@@ -88,4 +88,17 @@ describe("http.ts", () => {
 
     await expect(http("/api/v1/me")).rejects.toThrow(NETWORK_MESSAGE);
   });
+
+  it("пробрасывает AbortError и не маскирует отмену запроса", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new DOMException("Aborted", "AbortError");
+      }),
+    );
+
+    await expect(
+      http("/api/v1/dictionaries/countries/records"),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

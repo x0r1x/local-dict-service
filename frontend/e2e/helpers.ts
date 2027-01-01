@@ -22,10 +22,18 @@ export async function waitForSettledUi(page: Page) {
   );
 }
 
+const keycloakAuthUrl = /\/realms\/[^/]+\/protocol\/openid-connect\/auth/;
+
+export async function expectKeycloakLoginForm(page: Page) {
+  await page.waitForURL(keycloakAuthUrl);
+  await expect(page.getByLabel("username")).toBeVisible();
+}
+
 export async function login(page: Page, username: string, password: string) {
   await page.context().clearCookies();
   await page.goto("/");
-  await page.locator("#username").fill(username);
+  await page.waitForURL(keycloakAuthUrl);
+  await page.getByLabel("username").fill(username);
   await page.locator("#password").fill(password);
   await page.locator("#kc-login").click();
   await expect(page.getByTestId("app-shell")).toBeVisible();
@@ -113,10 +121,41 @@ export async function openCatalog(page: Page) {
   await expect(search).toBeVisible();
 }
 
+export function dictionaryRecordsPath(schema: string, name: string) {
+  return `/dictionaries/${schema}/${name}/records`;
+}
+
+export async function expectDictionaryTab(
+  page: Page,
+  name: string,
+  tab: "records" | "schema" | "import" | "history" = "records",
+) {
+  await expect(page).toHaveURL(
+    new RegExp(`/dictionaries/[^/?#]+/${name}/${tab}(?:[?#]|$)`),
+  );
+}
+
 export async function openDictionary(page: Page, name: string) {
   await openCatalog(page);
-  await page.getByTestId(`dict-link-${name}`).click();
+  const link = page.getByTestId(`dict-link-${name}`);
+  await expect(link).toHaveAttribute(
+    "href",
+    new RegExp(`/dictionaries/[^/?#]+/${name}/records$`),
+  );
+  const catalogText = await link.innerText();
+  const countMatch = catalogText.match(/·\s*(\d+)\s*$/m);
+  const qualifiedMatch = catalogText.match(/(\S+)\s*·\s*\d+\s*$/m);
+  expect(countMatch, catalogText).toBeTruthy();
+  expect(qualifiedMatch, catalogText).toBeTruthy();
+  await link.click();
+  await expectDictionaryTab(page, name, "records");
+  await expect(page.getByTestId("page-header")).toContainText(
+    qualifiedMatch![1],
+  );
   await expect(page.getByTestId("records-table")).toBeVisible();
+  await expect(page.getByTestId("page-status")).toHaveText(
+    new RegExp(`· ${countMatch![1]} записей$`),
+  );
 }
 
 export function uniqueName(prefix: string) {

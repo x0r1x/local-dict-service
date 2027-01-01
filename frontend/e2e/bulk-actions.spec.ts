@@ -6,6 +6,7 @@ import {
   confirmAction,
   createDictionary,
   chooseTheme,
+  expectKeycloakLoginForm,
   login,
   openCatalog,
   openCreatePanel,
@@ -249,7 +250,7 @@ test("редактор удаляет выбранные, снимок и SCD2",
 
   await page.getByTestId("user-menu").click();
   await page.getByTestId("logout").click();
-  await expect(page.locator("#username")).toBeVisible();
+  await expectKeycloakLoginForm(page);
   await login(page, "admin", "admin");
   const name = uniqueName("ui_bulksnap");
   await createDictionary(page, { name, historized: true });

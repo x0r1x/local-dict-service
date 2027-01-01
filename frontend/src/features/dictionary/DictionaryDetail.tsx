@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { fetchDictionary } from "@/entities/dictionary/api";
 import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery";
 import { fetchSnapshots } from "@/entities/snapshot/api";
@@ -50,9 +51,18 @@ export function DictionaryDetail({
 }) {
   const queryClient = useQueryClient();
   const dictionaryQuery = useDictionaryQuery(dictionary.name);
-  const [tab, setTab] = useState("records");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = location.pathname.endsWith("/schema")
+    ? "schema"
+    : location.pathname.endsWith("/import")
+      ? "import"
+      : location.pathname.endsWith("/history")
+        ? "history"
+        : "records";
+  const travel = searchParams.get("snapshot");
   const [fields, setFields] = useState(dictionary.fields);
-  const [travel, setTravel] = useState<string | null>(null);
   const [error, setError] = useState("");
   const schemaMatch = useRef<IfMatchContext>({});
   const deleteDictMatch = useRef<IfMatchContext>({});
@@ -77,7 +87,6 @@ export function DictionaryDetail({
     // Сброс локального UI при смене справочника или снимка; перенос в рендер меняет поведение.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- keep current reset timing
     setFields(dictionary.fields);
-    setTravel(null);
     setError("");
     schemaMatch.current = {};
     deleteDictMatch.current = {};
@@ -91,7 +100,6 @@ export function DictionaryDetail({
   useEffect(() => {
     // Смена справочника возвращает вкладку «Записи» и закрывает диалоги.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- keep current tab reset
-    setTab("records");
     setConfirmDelete(false);
     setDeleteName("");
     deleteSeq.current += 1;
@@ -126,6 +134,10 @@ export function DictionaryDetail({
     }
   }
 
+  function dictionaryTabPath(value: string) {
+    return `/dictionaries/${dictionary.schema}/${dictionary.name}/${value}`;
+  }
+
   function applyTab(value: string) {
     if (value === "import" && !can(me.permissions, "dict.import")) return;
     if (value === "import" && snapshotOpen) return;
@@ -133,7 +145,14 @@ export function DictionaryDetail({
       schemaMatch.current = {};
       freezeSchemaMatch();
     }
-    setTab(value);
+    navigate({ pathname: dictionaryTabPath(value), search: location.search });
+  }
+
+  function setTravel(id: string | null) {
+    const next = new URLSearchParams(searchParams);
+    if (id) next.set("snapshot", id);
+    else next.delete("snapshot");
+    setSearchParams(next);
   }
 
   async function refreshMatchOnConflict(
@@ -236,10 +255,10 @@ export function DictionaryDetail({
         dictionary={dictionary}
         me={me}
         snapshotOpen={snapshotOpen}
-        onHistory={() => setTab("history")}
+        onHistory={() => applyTab("history")}
         onImport={() => {
           if (snapshotOpen) return;
-          setTab("import");
+          applyTab("import");
         }}
         onExport={(format) => {
           api
@@ -247,7 +266,7 @@ export function DictionaryDetail({
             .catch((err: Error) => setError(err.message));
         }}
         onAdd={() => {
-          setTab("records");
+          applyTab("records");
           if (schemaSaveLock.current) {
             pendingCreate.current = true;
             return;
@@ -364,7 +383,7 @@ export function DictionaryDetail({
                 </div>
               ) : null}
               <RecordsPanel
-                key={dictionary.name}
+                key={`${dictionary.schema}/${dictionary.name}`}
                 dictionary={dictionary}
                 me={me}
                 snapshotId={travel}
@@ -435,7 +454,7 @@ export function DictionaryDetail({
                           setSchemaSaving(false);
                           if (pendingCreate.current) {
                             pendingCreate.current = false;
-                            setTab("records");
+                            applyTab("records");
                             setCreateRequest((current) => current + 1);
                           }
                         }
@@ -467,8 +486,13 @@ export function DictionaryDetail({
                   snapshotId={travel}
                   active={tab === "history"}
                   onTravel={(id) => {
-                    setTravel(id);
-                    setTab("records");
+                    const next = new URLSearchParams(searchParams);
+                    if (id) next.set("snapshot", id);
+                    else next.delete("snapshot");
+                    navigate({
+                      pathname: dictionaryTabPath("records"),
+                      search: next.toString() ? `?${next.toString()}` : "",
+                    });
                   }}
                 />
               </Suspense>

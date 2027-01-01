@@ -23,8 +23,9 @@ export function recordsSearchParams(params: RecordsParams): URLSearchParams {
 export async function fetchRecords(
   name: string,
   params: RecordsParams,
+  signal?: AbortSignal,
 ): Promise<RecordPage> {
-  return api.listRecords(name, recordsSearchParams(params));
+  return api.listRecords(name, recordsSearchParams(params), signal);
 }
 
 export async function fetchRecordHistory(

@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { RecordsPanel } from "@/features/records/RecordsPanel";
 import { api } from "@/shared/api/client";
@@ -114,9 +115,11 @@ async function renderRecords(ui: ReactElement) {
     });
     const queryClient = client;
     wrapper = ({ children }) => (
-      <query.QueryClientProvider client={queryClient}>
-        {children}
-      </query.QueryClientProvider>
+      <MemoryRouter>
+        <query.QueryClientProvider client={queryClient}>
+          {children}
+        </query.QueryClientProvider>
+      </MemoryRouter>
     );
   } catch {
     wrapper = undefined;
@@ -932,9 +935,11 @@ describe("шаг 7: записи, placeholder и ETag", () => {
       },
     });
     const wrapper = ({ children }: { children: ReactNode }) => (
-      <query.QueryClientProvider client={client}>
-        {children}
-      </query.QueryClientProvider>
+      <MemoryRouter>
+        <query.QueryClientProvider client={client}>
+          {children}
+        </query.QueryClientProvider>
+      </MemoryRouter>
     );
     const first = render(
       <RecordsPanel dictionary={dictionary} me={me} snapshotId={null} />,

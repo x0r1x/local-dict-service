@@ -137,7 +137,7 @@ describe("шаг 7: TanStack Query и ETag", () => {
   });
 
   it("не оставляет useEffect для загрузки данных и снимает loadSeq", () => {
-    const workspace = readFrontend("src/pages/WorkspacePage.tsx");
+    const workspace = readFrontend("src/pages/workspace/WorkspacePage.tsx");
     const records = readFrontend("src/features/records/RecordsPanel.tsx");
     const history = readFrontend("src/features/history/HistoryPanel.tsx");
     const detail = readFrontend("src/features/dictionary/DictionaryDetail.tsx");

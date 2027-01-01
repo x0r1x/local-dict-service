@@ -289,4 +289,130 @@ describe("смена справочника не показывает чужие
     expect(await screen.findByText("A-1")).toBeInTheDocument();
     expect(screen.queryByText("RU")).not.toBeInTheDocument();
   });
+
+  it("при том же имени и другой схеме не показывает строки предыдущего справочника", async () => {
+    const dictsItems: Dictionary = {
+      ...countries,
+      name: "items",
+      schema: "dicts",
+      qualified_name: "dicts.items",
+    };
+    const opsItems: Dictionary = {
+      ...dictsItems,
+      schema: "ops",
+      qualified_name: "ops.items",
+    };
+    let releaseOps: (() => void) | undefined;
+    const opsGate = new Promise<void>((resolve) => {
+      releaseOps = resolve;
+    });
+    let recordCalls = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/dictionaries/items") {
+          return jsonResponse(dictsItems);
+        }
+        if (url.includes("/dictionaries/items/records?")) {
+          recordCalls += 1;
+          if (recordCalls === 1) {
+            return jsonResponse(recordPage("DICTS", 5));
+          }
+          await opsGate;
+          return jsonResponse(recordPage("OPS", 2));
+        }
+        return jsonResponse({ detail: `unexpected ${url}` });
+      }),
+    );
+
+    const view = await renderPanel(
+      <RecordsPanel dictionary={dictsItems} me={me} snapshotId={null} />,
+    );
+    expect(await screen.findByText("DICTS")).toBeInTheDocument();
+    expect(screen.getByTestId("page-status")).toHaveTextContent("5 записей");
+
+    view.rerender(
+      <RecordsPanel dictionary={opsItems} me={me} snapshotId={null} />,
+    );
+
+    expect(screen.queryByText("DICTS")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("page-status")).toBeNull();
+
+    releaseOps?.();
+    expect(await screen.findByText("OPS")).toBeInTheDocument();
+    expect(screen.getByTestId("page-status")).toHaveTextContent("2 записей");
+    expect(screen.queryByText("DICTS")).not.toBeInTheDocument();
+  });
+
+  it("при смене справочника отменяет запрос предыдущего списка", async () => {
+    let releaseCountries: (() => void) | undefined;
+    const countriesGate = new Promise<void>((resolve) => {
+      releaseCountries = resolve;
+    });
+    const recordSignals: AbortSignal[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/dictionaries/countries") {
+          return jsonResponse(countries);
+        }
+        if (url === "/api/v1/dictionaries/products") {
+          return jsonResponse(products);
+        }
+        if (url.includes("/dictionaries/countries/records?")) {
+          if (init?.signal) recordSignals.push(init.signal);
+          await countriesGate;
+          if (init?.signal?.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          return jsonResponse(recordPage("RU", 5));
+        }
+        if (url.includes("/dictionaries/products/records?")) {
+          if (init?.signal) recordSignals.push(init.signal);
+          return jsonResponse(recordPage("A-1", 2));
+        }
+        return jsonResponse({ detail: `unexpected ${url}` });
+      }),
+    );
+
+    const view = await renderPanel(
+      <RecordsPanel
+        key={countries.name}
+        dictionary={countries}
+        me={me}
+        snapshotId={null}
+      />,
+    );
+
+    view.rerender(
+      <RecordsPanel
+        key={products.name}
+        dictionary={products}
+        me={me}
+        snapshotId={null}
+      />,
+    );
+    expect(await screen.findByText("A-1")).toBeInTheDocument();
+    expect(recordSignals[0]?.aborted).toBe(true);
+
+    releaseCountries?.();
+    await Promise.resolve();
+    expect(screen.getByText("A-1")).toBeInTheDocument();
+    expect(screen.queryByText("RU")).not.toBeInTheDocument();
+
+    view.rerender(
+      <RecordsPanel
+        key={countries.name}
+        dictionary={countries}
+        me={me}
+        snapshotId={null}
+      />,
+    );
+    expect(await screen.findByText("RU")).toBeInTheDocument();
+    expect(screen.queryByText("Сервис недоступен")).not.toBeInTheDocument();
+  });
 });

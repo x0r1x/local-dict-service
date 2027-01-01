@@ -383,7 +383,7 @@ export function DictionaryDetail({
                 </div>
               ) : null}
               <RecordsPanel
-                key={dictionary.name}
+                key={`${dictionary.schema}/${dictionary.name}`}
                 dictionary={dictionary}
                 me={me}
                 snapshotId={travel}

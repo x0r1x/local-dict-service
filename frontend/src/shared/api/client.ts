@@ -179,9 +179,10 @@ export const api = {
       etag: response.headers.get("ETag"),
     };
   },
-  listRecords: (name: string, params: URLSearchParams) =>
+  listRecords: (name: string, params: URLSearchParams, signal?: AbortSignal) =>
     request<RecordPage>(
       `/api/v1/dictionaries/${name}/records?${params.toString()}`,
+      { signal },
     ),
   insertRecord: (
     name: string,

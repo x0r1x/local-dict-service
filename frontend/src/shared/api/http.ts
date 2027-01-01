@@ -26,7 +26,13 @@ export async function http(
   }
   try {
     return await fetch(path, { ...init, headers });
-  } catch {
-    throw new Error(NETWORK_MESSAGE);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    if (error instanceof Error && error.name === "AbortError") {
+      throw error;
+    }
+    throw new Error(NETWORK_MESSAGE, { cause: error });
   }
 }

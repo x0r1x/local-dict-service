@@ -450,12 +450,17 @@ export function RecordsPanel({
     snapshot_id: snapshotId ? String(snapshotId) : "",
     as_of_date: asOfMode === "date" ? asOfDate : "",
     as_of_dttm: asOfDttmUtc,
+    schema: dictionary.schema,
   };
   const recordsQuery = useQuery({
     queryKey: queryKeys.records(dictionary.name, recordsParams),
-    queryFn: () => fetchRecords(dictionary.name, recordsParams),
+    queryFn: ({ signal }) =>
+      fetchRecords(dictionary.name, recordsParams, signal),
     placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[1] === dictionary.name ? previousData : undefined,
+      previousQuery?.queryKey[1] === dictionary.name &&
+      previousQuery?.queryKey[2] === dictionary.schema
+        ? previousData
+        : undefined,
   });
   const historyQuery = useQuery({
     queryKey: queryKeys.recordHistory(

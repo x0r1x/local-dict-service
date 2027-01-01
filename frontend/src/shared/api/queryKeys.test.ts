@@ -12,6 +12,7 @@ function slice(overrides: Partial<RecordsParams> = {}): RecordsParams {
     snapshot_id: "",
     as_of_date: "",
     as_of_dttm: "",
+    schema: "dicts",
     ...overrides,
   };
 }
@@ -26,6 +27,7 @@ describe("queryKeys", () => {
     expect(queryKeys.records("countries", slice())).toEqual([
       "records",
       "countries",
+      "dicts",
       slice(),
     ]);
     expect(queryKeys.snapshots("countries")).toEqual([
@@ -63,9 +65,10 @@ describe("queryKeys", () => {
     expect(params.as_of_date).toBe("");
     expect(params.as_of_dttm).toBe("");
     const key = queryKeys.records("countries", params);
-    expect(key[2]).toEqual(params);
-    expect(key[2]).not.toBeInstanceOf(URLSearchParams);
-    expect(typeof key[2]).toBe("object");
+    expect(key[2]).toBe("dicts");
+    expect(key[3]).toEqual(params);
+    expect(key[3]).not.toBeInstanceOf(URLSearchParams);
+    expect(typeof key[3]).toBe("object");
   });
 
   it("не кладёт URLSearchParams и исходную строку search в ключ записей", () => {
@@ -74,6 +77,16 @@ describe("queryKeys", () => {
     expect(key.some((part: unknown) => part instanceof URLSearchParams)).toBe(
       false,
     );
-    expect(typeof key[2]).not.toBe("string");
+    expect(typeof key[3]).not.toBe("string");
+  });
+
+  it("различает ключ записей по схеме при одном имени таблицы", () => {
+    const dicts = queryKeys.records("items", slice({ schema: "dicts" }));
+    const ops = queryKeys.records("items", slice({ schema: "ops" }));
+    expect(dicts).not.toEqual(ops);
+    expect(dicts[1]).toBe("items");
+    expect(ops[1]).toBe("items");
+    expect(dicts[2]).toBe("dicts");
+    expect(ops[2]).toBe("ops");
   });
 });

@@ -142,9 +142,20 @@ export async function openDictionary(page: Page, name: string) {
     "href",
     new RegExp(`/dictionaries/[^/?#]+/${name}/records$`),
   );
+  const catalogText = await link.innerText();
+  const countMatch = catalogText.match(/·\s*(\d+)\s*$/m);
+  const qualifiedMatch = catalogText.match(/(\S+)\s*·\s*\d+\s*$/m);
+  expect(countMatch, catalogText).toBeTruthy();
+  expect(qualifiedMatch, catalogText).toBeTruthy();
   await link.click();
-  await expect(page.getByTestId("records-table")).toBeVisible();
   await expectDictionaryTab(page, name, "records");
+  await expect(page.getByTestId("page-header")).toContainText(
+    qualifiedMatch![1],
+  );
+  await expect(page.getByTestId("records-table")).toBeVisible();
+  await expect(page.getByTestId("page-status")).toHaveText(
+    new RegExp(`· ${countMatch![1]} записей$`),
+  );
 }
 
 export function uniqueName(prefix: string) {

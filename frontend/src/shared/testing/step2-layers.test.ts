@@ -13,7 +13,7 @@ const frontendRoot = path.resolve(import.meta.dirname, "../../..");
 const srcRoot = path.join(frontendRoot, "src");
 
 const INDEX_GZIP_LIMIT = 99341;
-const WORKSPACE_GZIP_LIMIT = 127743;
+const WORKSPACE_GZIP_LIMIT = 65582;
 const BOUNDARIES_VERSION = "7.4.5";
 const LAYERS = ["app", "pages", "widgets", "features", "entities", "shared"];
 
@@ -248,7 +248,7 @@ describe("шаг 2: границы слоёв", () => {
     ).toBe(true);
   });
 
-  it("держит потолки бандла index 99341 и WorkspacePage 127743", () => {
+  it("держит потолки бандла index 99341 и WorkspacePage 65582", () => {
     const script = readFrontend("scripts/check-bundle.mjs");
     expect(script).toContain(String(INDEX_GZIP_LIMIT));
     expect(script).toContain(String(WORKSPACE_GZIP_LIMIT));

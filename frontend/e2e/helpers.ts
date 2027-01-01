@@ -28,20 +28,19 @@ function isLogoutFinalUrl(url: URL) {
 
 async function logoutRedirectPending(page: Page) {
   const href = page.url();
-  if (href.includes("/protocol/openid-connect/auth")) return true;
-  if (href.includes("/protocol/openid-connect/logout")) return true;
+  if (
+    href.includes("/protocol/openid-connect/logout") ||
+    href.includes("/protocol/openid-connect/auth")
+  ) {
+    return true;
+  }
   if (!href.startsWith("http://") && !href.startsWith("https://")) return false;
   try {
-    return await page.evaluate(() => {
-      if (document.documentElement.dataset.logoutPending === "1") return true;
-      const shell = document.querySelector("[data-testid='app-shell']");
-      if (sessionStorage.getItem("logoutPending") === "1" && !shell)
-        return true;
-      const onApp =
-        (location.protocol === "http:" || location.protocol === "https:") &&
-        !location.pathname.includes("/protocol/openid-connect/");
-      return Boolean(onApp && !shell && !document.querySelector("#username"));
-    });
+    const onApp = !new URL(href).pathname.includes("/protocol/openid-connect/");
+    if (!onApp) return false;
+    const shell = await page.getByTestId("app-shell").count();
+    const username = await page.locator("#username").count();
+    return shell === 0 && username === 0;
   } catch {
     return true;
   }

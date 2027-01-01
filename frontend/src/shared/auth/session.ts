@@ -51,19 +51,8 @@ export async function getToken(): Promise<string> {
   return keycloak.token;
 }
 
-function markLogoutPending() {
-  document.documentElement.dataset.logoutPending = "1";
-  sessionStorage.setItem("logoutPending", "1");
-}
-
-function clearLogoutPending() {
-  delete document.documentElement.dataset.logoutPending;
-  sessionStorage.removeItem("logoutPending");
-}
-
 export async function logout(): Promise<void> {
   if (!keycloak) return;
-  markLogoutPending();
   const options = { redirectUri: window.location.origin };
   try {
     await http(keycloak.createLogoutUrl(options), {
@@ -72,15 +61,9 @@ export async function logout(): Promise<void> {
       credentials: "include",
     });
   } catch {
-    clearLogoutPending();
     throw new Error("Не удалось выйти. Сервис недоступен.");
   }
-  try {
-    await keycloak.logout(options);
-  } catch (error) {
-    clearLogoutPending();
-    throw error;
-  }
+  await keycloak.logout(options);
 }
 
 export async function loadMe(): Promise<Me> {

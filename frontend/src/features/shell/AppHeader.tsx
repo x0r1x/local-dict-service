@@ -204,6 +204,10 @@ export function AppHeader({
               <Button
                 data-testid="logout"
                 variant="secondary"
+                onPointerDown={() => {
+                  document.documentElement.dataset.logoutPending = "1";
+                  sessionStorage.setItem("logoutPending", "1");
+                }}
                 onClick={onLogout}
               >
                 Выйти

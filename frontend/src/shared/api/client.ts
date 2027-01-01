@@ -1,6 +1,8 @@
 import { ApiError, asApiFieldErrors } from "@/shared/api/apiError";
 import {
   ifMatchFor,
+  MISSING_RECORD_ETAG,
+  RECORD_WRITE_OPS,
   type IfMatchContext,
   type IfMatchOp,
 } from "@/shared/api/etag";
@@ -96,6 +98,9 @@ async function mutate<T>(
   op: IfMatchOp,
   ctx: IfMatchContext,
 ): Promise<T> {
+  if (RECORD_WRITE_OPS.has(op) && !ctx.recordEtag) {
+    throw new Error(MISSING_RECORD_ETAG);
+  }
   const headers = {
     ...(init.headers as Record<string, string> | undefined),
     ...ifMatchFor(op, ctx),

@@ -357,6 +357,7 @@ describe("шаг 7: записи, placeholder и ETag", () => {
             total: 1,
             page: 1,
             page_size: 10,
+            record_keys: ['["P1"]'],
             record_etags: { '["P1"]': recordEtag },
           });
         }
@@ -436,6 +437,7 @@ describe("шаг 7: записи, placeholder и ETag", () => {
         if (method === "GET" && url.includes("/records?")) {
           return jsonResponse({
             ...recordPage(1, "P1"),
+            record_keys: ['["P1"]'],
             record_etags: { '["P1"]': '"rec-p1"' },
           });
         }
@@ -807,6 +809,13 @@ describe("шаг 7: записи, placeholder и ETag", () => {
             total: items.length,
             page: 1,
             page_size: 10,
+            record_keys: items.map((item) => JSON.stringify([item.code])),
+            record_etags: Object.fromEntries(
+              items.map((item) => [
+                JSON.stringify([item.code]),
+                `"rec-${item.code}"`,
+              ]),
+            ),
           });
         }
         if (method === "DELETE" && url.includes("/records")) {

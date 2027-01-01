@@ -221,6 +221,7 @@ describe("шаг 7: фиксация ETag у схемы, импорта, отк�
             total: 1,
             page: 1,
             page_size: 10,
+            record_keys: ['["RU"]'],
             record_etags: { '["RU"]': '"rec-ru"' },
           });
         }

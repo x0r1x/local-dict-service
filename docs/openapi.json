@@ -3415,6 +3415,13 @@
             "type": "integer",
             "title": "Page Size"
           },
+          "record_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Record Keys"
+          },
           "record_etags": {
             "additionalProperties": {
               "type": "string"

@@ -160,6 +160,7 @@ describe("ключ record_etags SCD2 с микросекундами", () => {
               total: 1,
               page: 1,
               page_size: 10,
+              record_keys: [mapKey],
               record_etags: { [mapKey]: recordEtag },
             });
           }

@@ -65,5 +65,9 @@ def record_etags_key(dictionary: Dictionary, row: dict[str, Any]) -> str:
     return json.dumps(values, ensure_ascii=False, separators=(",", ":"))
 
 
+def record_etags_keys(dictionary: Dictionary, rows: list[dict[str, Any]]) -> list[str]:
+    return [record_etags_key(dictionary, row) for row in rows]
+
+
 def record_etags_map(dictionary: Dictionary, rows: list[dict[str, Any]]) -> dict[str, str]:
     return {record_etags_key(dictionary, row): record_etag(row, dictionary) for row in rows}

@@ -34,7 +34,7 @@ from dict_service.domain.errors import (
 )
 from dict_service.domain.models import Dictionary, FieldSchema, Principal
 from dict_service.domain.permissions import Permission
-from dict_service.domain.record_etag import record_etag, record_etags_map
+from dict_service.domain.record_etag import record_etag, record_etags_keys, record_etags_map
 from dict_service.domain.scd.scd2.strategy import require_zoned_moment
 
 router = APIRouter(prefix="/api/v1")
@@ -338,6 +338,7 @@ def list_records(
         total=page_data.total,
         page=page_data.page,
         page_size=page_data.page_size,
+        record_keys=record_etags_keys(dictionary, page_data.items),
         record_etags=record_etags_map(dictionary, page_data.items),
     )
 

@@ -10,10 +10,10 @@ import { useDictionaryQuery } from "@/entities/dictionary/api/useDictionaryQuery
 import { fetchRecordHistory, fetchRecords } from "@/entities/record/api";
 import { api } from "@/shared/api/client";
 import { ApiError } from "@/shared/api/apiError";
-import type { IfMatchContext } from "@/shared/api/etag";
+import { MISSING_RECORD_ETAG, type IfMatchContext } from "@/shared/api/etag";
 import { queryKeys, type RecordsParams } from "@/shared/api/queryKeys";
 import { invalidateDictionaryQueries } from "@/shared/api/queryInvalidation";
-import type { Dictionary, Me } from "@/shared/api/types";
+import type { Dictionary, Me, RecordPage } from "@/shared/api/types";
 import {
   businessMomentToUtc,
   formatBusinessDate,
@@ -550,61 +550,46 @@ export function RecordsPanel({
     label: field.name,
   }));
 
-  function canonMoment(value: unknown): string {
-    const text = String(value ?? "");
-    const match =
-      /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/.exec(
-        text,
-      );
-    if (!match) return text;
-    const [, day, hour, minute, second, fraction = "", zone] = match;
-    const micros = Number((fraction + "000000").slice(0, 6));
-    let utcMs = Date.UTC(
-      Number(day.slice(0, 4)),
-      Number(day.slice(5, 7)) - 1,
-      Number(day.slice(8, 10)),
-      Number(hour),
-      Number(minute),
-      Number(second),
-    );
-    if (zone && zone !== "Z") {
-      const sign = zone.startsWith("-") ? -1 : 1;
-      const offsetMin =
-        sign * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4, 6)));
-      utcMs -= offsetMin * 60_000;
-    }
-    if (Number.isNaN(utcMs)) return text;
-    const utc = new Date(utcMs);
-    const pad = (part: number) => String(part).padStart(2, "0");
-    const stamp = `${utc.getUTCFullYear()}-${pad(utc.getUTCMonth() + 1)}-${pad(utc.getUTCDate())}T${pad(utc.getUTCHours())}:${pad(utc.getUTCMinutes())}:${pad(utc.getUTCSeconds())}`;
-    return micros
-      ? `${stamp}.${String(micros).padStart(6, "0")}Z`
-      : `${stamp}Z`;
-  }
-
-  function recordEtagsKey(row: Record<string, unknown>): string {
-    const values = businessFields
+  function sameListedRecord(
+    item: Record<string, unknown>,
+    row: Record<string, unknown>,
+  ) {
+    const samePk = businessFields
       .filter((field) => field.primary_key)
-      .map((field) => row[field.name]);
-    if (dictionary.historized) {
-      values.push(canonMoment(row[dictionary.valid_from_column]));
-    }
-    return JSON.stringify(values);
+      .every(
+        (field) =>
+          String(item[field.name] ?? "") === String(row[field.name] ?? ""),
+      );
+    if (!samePk) return false;
+    if (!dictionary.historized) return true;
+    const column = dictionary.valid_from_column;
+    if (row[column] == null || item[column] == null) return true;
+    return String(item[column]) === String(row[column]);
   }
 
   function recordEtagOf(
     row: Record<string, unknown>,
-    etags: Record<string, string> | undefined = pageData?.record_etags,
+    page: RecordPage | undefined = pageData,
   ): string | undefined {
-    return etags?.[recordEtagsKey(row)];
+    const keys = page?.record_keys;
+    const etags = page?.record_etags;
+    const items = page?.items ?? [];
+    if (!keys || !etags) return undefined;
+    let index = items.indexOf(row);
+    if (index < 0) {
+      index = items.findIndex((item) => sameListedRecord(item, row));
+    }
+    if (index < 0) return undefined;
+    const key = keys[index];
+    return key ? etags[key] : undefined;
   }
 
   function freezeRecordMatch(
     target: { current: IfMatchContext },
     row: Record<string, unknown>,
-    etags?: Record<string, string>,
+    page?: RecordPage,
   ) {
-    target.current = { recordEtag: recordEtagOf(row, etags) };
+    target.current = { recordEtag: recordEtagOf(row, page ?? pageData) };
   }
 
   async function refreshFrozenMatch(
@@ -615,7 +600,7 @@ export function RecordsPanel({
     const refreshed = await recordsQuery.refetch();
     if (row) {
       target.current = {
-        recordEtag: recordEtagOf(row, refreshed.data?.record_etags),
+        recordEtag: recordEtagOf(row, refreshed.data),
       };
     }
   }
@@ -657,7 +642,14 @@ export function RecordsPanel({
       );
       if (row) freezeRecordMatch(recordMatch, row);
     }
-  }, [panelOpen, panelMode, editingKey, rows, pageData?.record_etags]);
+  }, [
+    panelOpen,
+    panelMode,
+    editingKey,
+    rows,
+    pageData?.record_etags,
+    pageData?.record_keys,
+  ]);
 
   useEffect(() => {
     localStorage.setItem("dict-density", density);
@@ -1331,7 +1323,7 @@ export function RecordsPanel({
         onEffectiveAt={setEffectiveAt}
         onCloseRequest={requestClosePanel}
         onCloseAutoFocus={restoreOpener}
-        onSave={() => {
+        onSave={async () => {
           if (savingRef.current || !writable) return;
           const nextErrors: Record<string, string> = {};
           for (const field of businessFields) {
@@ -1361,20 +1353,38 @@ export function RecordsPanel({
           setFieldErrors({});
           setSummaryErrors([]);
           const payload = editingKey ? { ...draft, ...editingKey } : draft;
-          if (
-            panelMode === "edit" &&
-            !recordMatch.current.recordEtag &&
-            editingKey
-          ) {
-            const row = rows.find((item) =>
-              businessFields
-                .filter((field) => field.primary_key)
-                .every(
-                  (field) =>
-                    String(item[field.name] ?? "") === editingKey[field.name],
-                ),
-            );
-            if (row) freezeRecordMatch(recordMatch, row);
+          if (panelMode === "edit") {
+            if (!recordMatch.current.recordEtag && editingKey) {
+              const row = rows.find((item) =>
+                businessFields
+                  .filter((field) => field.primary_key)
+                  .every(
+                    (field) =>
+                      String(item[field.name] ?? "") === editingKey[field.name],
+                  ),
+              );
+              if (row) freezeRecordMatch(recordMatch, row);
+            }
+            if (!recordMatch.current.recordEtag) {
+              const refreshed = await recordsQuery.refetch();
+              const row =
+                rows.find((item) =>
+                  businessFields
+                    .filter((field) => field.primary_key)
+                    .every(
+                      (field) =>
+                        String(item[field.name] ?? "") ===
+                        String(payload[field.name] ?? ""),
+                    ),
+                ) ?? payload;
+              freezeRecordMatch(recordMatch, row, refreshed.data);
+            }
+            if (!recordMatch.current.recordEtag) {
+              showPanelErrors(new Error(MISSING_RECORD_ETAG));
+              savingRef.current = false;
+              setSaving(false);
+              return;
+            }
           }
           const request = saveMutation.mutateAsync({
             mode: panelMode,
@@ -1447,6 +1457,37 @@ export function RecordsPanel({
           if (effective === null) return;
           if (!deleteMatch.current.recordEtag)
             freezeRecordMatch(deleteMatch, row);
+          if (!deleteMatch.current.recordEtag) {
+            void recordsQuery.refetch().then((refreshed) => {
+              freezeRecordMatch(deleteMatch, row, refreshed.data);
+              if (!deleteMatch.current.recordEtag) {
+                setError(MISSING_RECORD_ETAG);
+                return;
+              }
+              api
+                .deleteRecord(
+                  dictionary.name,
+                  row,
+                  "удаление",
+                  effective,
+                  deleteMatch.current,
+                )
+                .then(async () => {
+                  setSelectedKeys([]);
+                  await invalidateDictionaryQueries(
+                    queryClient,
+                    dictionary.name,
+                  );
+                })
+                .catch(async (err: Error) => {
+                  if (err instanceof ApiError && err.status === 412) {
+                    await refreshFrozenMatch(deleteMatch, row);
+                  }
+                  setError(err.message);
+                });
+            });
+            return;
+          }
           api
             .deleteRecord(
               dictionary.name,
@@ -1514,6 +1555,9 @@ export function RecordsPanel({
                 recordEtag: recordEtagOf(row),
               }));
               for (const item of frozen) {
+                if (!item.recordEtag) {
+                  throw new Error(MISSING_RECORD_ETAG);
+                }
                 await api.deleteRecord(
                   dictionary.name,
                   item.row,

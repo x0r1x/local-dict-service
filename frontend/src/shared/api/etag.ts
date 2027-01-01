@@ -13,11 +13,14 @@ export type IfMatchContext = {
   recordEtag?: string | null;
 };
 
-const RECORD_WRITE_OPS = new Set<IfMatchOp>([
+export const RECORD_WRITE_OPS = new Set<IfMatchOp>([
   "updateRecord",
   "deleteRecord",
   "bulkDelete",
 ]);
+
+export const MISSING_RECORD_ETAG =
+  "Не удалось получить ETag записи. Обновите список и повторите действие.";
 
 export function ifMatchFor(
   op: IfMatchOp,

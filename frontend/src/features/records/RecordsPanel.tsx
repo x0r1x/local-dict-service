@@ -832,6 +832,7 @@ export function RecordsPanel({
           overlayClassName="inset-x-0 top-14 bottom-0"
           className="overflow-y-auto data-[side=right]:inset-y-auto data-[side=right]:top-14 data-[side=right]:bottom-0 data-[side=right]:h-auto data-[side=right]:w-full data-[side=right]:sm:max-w-3xl"
           data-testid="record-history"
+          onFocusOutside={(event) => event.preventDefault()}
         >
           <SheetHeader>
             <SheetTitle>Версии записи</SheetTitle>

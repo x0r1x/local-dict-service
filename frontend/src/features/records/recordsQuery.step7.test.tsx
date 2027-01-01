@@ -943,4 +943,191 @@ describe("шаг 7: записи, placeholder и ETag", () => {
     releaseList?.();
     expect(await screen.findByText("Имя RU")).toBeInTheDocument();
   });
+
+  it("панель версий остаётся открытой, когда фокус возвращается на кнопку действий", async () => {
+    const historized: Dictionary = {
+      ...dictionary,
+      name: "products",
+      qualified_name: "dicts.products",
+      title: "Товары",
+      historized: true,
+      fields: [
+        {
+          name: "sku",
+          type: "string",
+          required: true,
+          primary_key: true,
+          unique: true,
+          description: "Ключ",
+          system: false,
+        },
+        {
+          name: "title",
+          type: "string",
+          required: true,
+          primary_key: false,
+          unique: false,
+          description: "Название",
+          system: false,
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/dictionaries/products") {
+          return jsonResponse(historized, { etag: '"1"' });
+        }
+        if (url.includes("/records?")) {
+          return jsonResponse({
+            items: [{ sku: "A-1", title: "Ставка 4" }],
+            total: 1,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (url.includes("/records/history")) {
+          return jsonResponse([
+            {
+              sku: "A-1",
+              title: "Ставка 4",
+              valid_from_dttm: "2024-01-01T00:00:00Z",
+              valid_to_dttm: "9999-12-31T23:59:59Z",
+            },
+          ]);
+        }
+        return jsonResponse({ detail: `unexpected ${url}` }, { status: 500 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    await renderRecords(
+      <RecordsPanel dictionary={historized} me={me} snapshotId={null} />,
+    );
+    expect(await screen.findByText("Ставка 4")).toBeInTheDocument();
+    await user.click(screen.getByTestId("record-actions"));
+    await user.click(screen.getByTestId("record-versions"));
+    expect(await screen.findByTestId("record-history")).toHaveTextContent(
+      "Ставка 4",
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("history-by-day")).toHaveFocus();
+    });
+    screen.getByTestId("record-actions").focus();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(screen.getByTestId("record-history")).toBeVisible();
+    expect(screen.getByTestId("record-history")).toHaveTextContent("Ставка 4");
+  });
+
+  it("панель версий остаётся открытой после фонового refetch и 304", async () => {
+    const historized: Dictionary = {
+      ...dictionary,
+      name: "products",
+      qualified_name: "dicts.products",
+      title: "Товары",
+      historized: true,
+      fields: [
+        {
+          name: "sku",
+          type: "string",
+          required: true,
+          primary_key: true,
+          unique: true,
+          description: "Ключ",
+          system: false,
+        },
+        {
+          name: "title",
+          type: "string",
+          required: true,
+          primary_key: false,
+          unique: false,
+          description: "Название",
+          system: false,
+        },
+      ],
+    };
+    let dictionaryCalls = 0;
+    let recordCalls = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/dictionaries/products") {
+          dictionaryCalls += 1;
+          if (dictionaryCalls === 2) {
+            return jsonResponse(historized, { etag: '"1"' });
+          }
+          if (dictionaryCalls > 2) {
+            return new Response(null, {
+              status: 304,
+              headers: { ETag: '"1"' },
+            });
+          }
+          return jsonResponse(historized, { etag: '"1"' });
+        }
+        if (url.includes("/records?")) {
+          recordCalls += 1;
+          return jsonResponse({
+            items: [{ sku: "A-1", title: "Ставка 4" }],
+            total: 1,
+            page: 1,
+            page_size: 10,
+          });
+        }
+        if (url.includes("/records/history")) {
+          return jsonResponse([
+            {
+              sku: "A-1",
+              title: "Ставка 4",
+              valid_from_dttm: "2024-01-01T00:00:00Z",
+              valid_to_dttm: "9999-12-31T23:59:59Z",
+            },
+          ]);
+        }
+        return jsonResponse({ detail: `unexpected ${url}` }, { status: 500 });
+      }),
+    );
+
+    const user = userEvent.setup();
+    const rendered = await renderRecords(
+      <RecordsPanel dictionary={historized} me={me} snapshotId={null} />,
+    );
+    expect(await screen.findByText("Ставка 4")).toBeInTheDocument();
+    await user.click(screen.getByTestId("record-actions"));
+    await user.click(screen.getByTestId("record-versions"));
+    expect(await screen.findByTestId("record-history")).toHaveTextContent(
+      "Ставка 4",
+    );
+
+    await rendered.client?.invalidateQueries({
+      queryKey: ["dictionary", "products"],
+    });
+    await rendered.client?.invalidateQueries({
+      queryKey: ["records", "products"],
+    });
+    await waitFor(() => {
+      expect(dictionaryCalls).toBeGreaterThan(1);
+      expect(recordCalls).toBeGreaterThan(1);
+    });
+    expect(screen.getAllByText("Ставка 4").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("record-history")).toBeVisible();
+    expect(screen.getByTestId("record-history")).toHaveTextContent("Ставка 4");
+
+    await rendered.client?.invalidateQueries({
+      queryKey: ["dictionary", "products"],
+    });
+    await waitFor(() => {
+      expect(dictionaryCalls).toBeGreaterThan(2);
+    });
+    expect(screen.getAllByText("Ставка 4").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("record-history")).toBeVisible();
+    expect(screen.getByTestId("record-history")).toHaveTextContent("Ставка 4");
+  });
 });

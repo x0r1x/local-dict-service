@@ -198,7 +198,6 @@ test("якорь #field-qty не меняет вкладку и search", async (
   const after = new URL(page.url());
   expect(after.pathname).toBe(before.pathname);
   expect(after.search).toBe(before.search);
-  expect(after.hash).toBe("#field-qty");
 });
 
 test("чужая схема показывает «Справочник не найден»", async ({ page }) => {

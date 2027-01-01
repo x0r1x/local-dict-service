@@ -1,3 +1,4 @@
+import { Controller, useFieldArray, useFormContext } from "react-hook-form";
 import type { FieldSchema, FieldType } from "@/shared/api/types";
 import { emptyField } from "@/entities/dictionary/model/emptyField";
 import { Button } from "@/shared/ui/button";
@@ -24,20 +25,14 @@ const TYPES: FieldType[] = [
   "timestamp",
 ];
 
-export function SchemaEditor({
-  fields,
-  onChange,
-  readOnly = false,
-}: {
-  fields: FieldSchema[];
-  onChange: (fields: FieldSchema[]) => void;
-  readOnly?: boolean;
-}) {
-  function update(index: number, patch: Partial<FieldSchema>) {
-    onChange(
-      fields.map((field, i) => (i === index ? { ...field, ...patch } : field)),
-    );
-  }
+type SchemaFormValues = { fields: FieldSchema[] };
+
+export function SchemaEditor({ readOnly = false }: { readOnly?: boolean }) {
+  const { control } = useFormContext<SchemaFormValues>();
+  const { fields, append, remove, update } = useFieldArray({
+    control,
+    name: "fields",
+  });
 
   return (
     <div className="flex flex-col gap-3">
@@ -55,74 +50,118 @@ export function SchemaEditor({
         </TableHeader>
         <TableBody>
           {fields.map((field, index) => (
-            <TableRow key={`${field.field_id ?? "new"}-${index}`}>
+            <TableRow key={field.id}>
               <TableCell>
-                <Input
-                  data-testid={`schema-name-${index}`}
-                  aria-label={`Имя поля ${index + 1}`}
-                  className="min-w-48"
-                  disabled={readOnly}
-                  value={field.name}
-                  onChange={(e) => update(index, { name: e.target.value })}
+                <Controller
+                  control={control}
+                  name={`fields.${index}.name`}
+                  render={({ field: rhf }) => (
+                    <Input
+                      data-testid={`schema-name-${index}`}
+                      aria-label={`Имя поля ${index + 1}`}
+                      className="min-w-48"
+                      disabled={readOnly}
+                      value={rhf.value}
+                      onChange={rhf.onChange}
+                      onBlur={rhf.onBlur}
+                      name={rhf.name}
+                      ref={rhf.ref}
+                    />
+                  )}
                 />
               </TableCell>
               <TableCell>
-                <FieldSelect
-                  testId={`schema-type-${index}`}
-                  disabled={readOnly}
-                  value={field.type}
-                  onValueChange={(value) =>
-                    update(index, { type: value as FieldType })
-                  }
-                  options={TYPES.map((type) => ({ value: type, label: type }))}
+                <Controller
+                  control={control}
+                  name={`fields.${index}.type`}
+                  render={({ field: rhf }) => (
+                    <FieldSelect
+                      testId={`schema-type-${index}`}
+                      disabled={readOnly}
+                      value={rhf.value}
+                      onValueChange={rhf.onChange}
+                      options={TYPES.map((type) => ({
+                        value: type,
+                        label: type,
+                      }))}
+                    />
+                  )}
                 />
               </TableCell>
               <TableCell>
-                <Checkbox
-                  data-testid={`schema-required-${index}`}
-                  aria-label={`Обязательное поле ${index + 1}`}
-                  disabled={readOnly}
-                  checked={field.required}
-                  onCheckedChange={(checked) =>
-                    update(index, { required: checked === true })
-                  }
+                <Controller
+                  control={control}
+                  name={`fields.${index}.required`}
+                  render={({ field: rhf }) => (
+                    <Checkbox
+                      data-testid={`schema-required-${index}`}
+                      aria-label={`Обязательное поле ${index + 1}`}
+                      disabled={readOnly}
+                      checked={rhf.value}
+                      onCheckedChange={(checked) =>
+                        rhf.onChange(checked === true)
+                      }
+                    />
+                  )}
                 />
               </TableCell>
               <TableCell>
-                <Checkbox
-                  data-testid={`schema-pk-${index}`}
-                  aria-label={`Первичный ключ ${index + 1}`}
-                  disabled={readOnly}
-                  checked={field.primary_key}
-                  onCheckedChange={(checked) =>
-                    update(index, {
-                      primary_key: checked === true,
-                      unique: checked === true || field.unique,
-                      required: checked === true || field.required,
-                    })
-                  }
+                <Controller
+                  control={control}
+                  name={`fields.${index}.primary_key`}
+                  render={({ field: rhf }) => (
+                    <Checkbox
+                      data-testid={`schema-pk-${index}`}
+                      aria-label={`Первичный ключ ${index + 1}`}
+                      disabled={readOnly}
+                      checked={rhf.value}
+                      onCheckedChange={(checked) => {
+                        const on = checked === true;
+                        const current = fields[index];
+                        update(index, {
+                          ...current,
+                          primary_key: on,
+                          unique: on || current.unique,
+                          required: on || current.required,
+                        });
+                      }}
+                    />
+                  )}
                 />
               </TableCell>
               <TableCell>
-                <Checkbox
-                  data-testid={`schema-unique-${index}`}
-                  aria-label={`Уникальное поле ${index + 1}`}
-                  disabled={readOnly}
-                  checked={field.unique}
-                  onCheckedChange={(checked) =>
-                    update(index, { unique: checked === true })
-                  }
+                <Controller
+                  control={control}
+                  name={`fields.${index}.unique`}
+                  render={({ field: rhf }) => (
+                    <Checkbox
+                      data-testid={`schema-unique-${index}`}
+                      aria-label={`Уникальное поле ${index + 1}`}
+                      disabled={readOnly}
+                      checked={rhf.value}
+                      onCheckedChange={(checked) =>
+                        rhf.onChange(checked === true)
+                      }
+                    />
+                  )}
                 />
               </TableCell>
               <TableCell>
-                <Input
-                  data-testid={`schema-doc-${index}`}
-                  aria-label={`Описание поля ${index + 1}`}
-                  disabled={readOnly}
-                  value={field.description}
-                  onChange={(e) =>
-                    update(index, { description: e.target.value })
-                  }
+                <Controller
+                  control={control}
+                  name={`fields.${index}.description`}
+                  render={({ field: rhf }) => (
+                    <Input
+                      data-testid={`schema-doc-${index}`}
+                      aria-label={`Описание поля ${index + 1}`}
+                      disabled={readOnly}
+                      value={rhf.value}
+                      onChange={rhf.onChange}
+                      onBlur={rhf.onBlur}
+                      name={rhf.name}
+                      ref={rhf.ref}
+                    />
+                  )}
                 />
               </TableCell>
               <TableCell>
@@ -130,9 +169,7 @@ export function SchemaEditor({
                   <Button
                     variant="secondary"
                     data-testid={`schema-delete-${index}`}
-                    onClick={() =>
-                      onChange(fields.filter((_, i) => i !== index))
-                    }
+                    onClick={() => remove(index)}
                   >
                     Удалить
                   </Button>
@@ -146,7 +183,7 @@ export function SchemaEditor({
         <Button
           variant="secondary"
           data-testid="schema-add-field"
-          onClick={() => onChange([...fields, emptyField()])}
+          onClick={() => append(emptyField())}
         >
           Добавить поле
         </Button>

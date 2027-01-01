@@ -1034,7 +1034,7 @@ class IcebergDictionaryStore:
         author: str,
         comment: str,
     ) -> None:
-        visible = _visible_props(author, comment, "overwrite")
+        visible = _visible_props(author, comment, "append")
         last_error: Exception | None = None
         for _ in range(3):
             table = self._load(name)

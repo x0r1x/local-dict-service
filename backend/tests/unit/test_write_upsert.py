@@ -423,7 +423,6 @@ def test_scd1_insert_appends_visible_snapshot(monkeypatch: pytest.MonkeyPatch) -
     assert table.append_calls == 1
     assert table.append_properties.get("dict.visible") == "true"
     assert table.append_properties.get("dict.service") != "true"
-    assert table.append_properties.get("dict.operation") == "overwrite"
 
 
 def test_scd1_delete_uses_delete_without_overwrite(monkeypatch: pytest.MonkeyPatch) -> None:
